@@ -137,6 +137,113 @@ router.get('/summary', async (req, res) => {
     }
 });
 
+/** Logged-in users from auth.login audit rows (most recent login first). */
+router.get('/users', async (req, res) => {
+    if (!config.databaseUrl) {
+        dbUnavailable(res);
+        return;
+    }
+
+    const limit = clampInt(req.query.limit, 50, 1, 200);
+    const offset = clampInt(req.query.offset, 0, 0, 100000);
+    const clientRaw = String(req.query.client || '').trim().toLowerCase();
+    const clientFilter = clientRaw === 'web' || clientRaw === 'android' ? clientRaw : '';
+    const q = String(req.query.q || '').trim().toLowerCase();
+
+    const conditions = [
+        `action = 'auth.login'`,
+        `actor_kerberos IS NOT NULL`,
+        `trim(actor_kerberos) <> ''`,
+    ];
+    const params = [];
+    let i = 1;
+
+    if (clientFilter) {
+        conditions.push(`client = $${i++}`);
+        params.push(clientFilter);
+    }
+    if (q) {
+        conditions.push(`(
+            lower(actor_kerberos) ILIKE $${i} ESCAPE '\\'
+            OR coalesce(actor_name, '') ILIKE $${i} ESCAPE '\\'
+        )`);
+        params.push(`%${q.replace(/[%_\\]/g, '\\$&')}%`);
+        i += 1;
+    }
+
+    const where = `WHERE ${conditions.join(' AND ')}`;
+
+    try {
+        const [list, count] = await Promise.all([
+            db.query(
+                `WITH logins AS (
+                    SELECT
+                        lower(actor_kerberos) AS kerberos,
+                        (array_agg(trim(actor_name) ORDER BY occurred_at DESC)
+                            FILTER (
+                                WHERE actor_name IS NOT NULL
+                                  AND trim(actor_name) <> ''
+                                  AND lower(trim(actor_name)) <> lower(actor_kerberos)
+                            )
+                        )[1] AS name,
+                        (array_agg(client ORDER BY occurred_at DESC))[1] AS client,
+                        MAX(occurred_at) AS last_login_at,
+                        MIN(occurred_at) AS first_login_at,
+                        COUNT(*)::int AS login_count
+                    FROM app_audit_log
+                    ${where}
+                    GROUP BY lower(actor_kerberos)
+                 )
+                 SELECT kerberos, name, client, last_login_at, first_login_at, login_count
+                 FROM logins
+                 ORDER BY last_login_at DESC
+                 LIMIT $${i++} OFFSET $${i}`,
+                [...params, limit, offset],
+            ),
+            db.query(
+                `SELECT COUNT(*)::int AS total FROM (
+                    SELECT lower(actor_kerberos)
+                    FROM app_audit_log
+                    ${where}
+                    GROUP BY lower(actor_kerberos)
+                 ) t`,
+                params,
+            ),
+        ]);
+
+        const users = list.rows.map((row) => ({
+            kerberos: row.kerberos,
+            name: row.name || null,
+            client: row.client || null,
+            lastLoginAt: row.last_login_at ? row.last_login_at.toISOString() : null,
+            firstLoginAt: row.first_login_at ? row.first_login_at.toISOString() : null,
+            loginCount: row.login_count || 0,
+        }));
+
+        // Fill missing names from course_rosters (same helper as audit log).
+        const actors = users.map((u) => ({
+            actorKerberos: u.kerberos,
+            actorName: u.name,
+        }));
+        await enrichAuditActorNames(actors);
+        actors.forEach((a, idx) => {
+            if (a.actorName) users[idx].name = a.actorName;
+        });
+
+        res.json({
+            users,
+            total: count.rows[0].total,
+            limit,
+            offset,
+            client: clientFilter || null,
+            q: q || null,
+        });
+    } catch (e) {
+        console.error('[admin] users list failed:', e.message);
+        res.status(500).json({ error: 'internal_error' });
+    }
+});
+
 router.get('/feedback', async (req, res) => {
     if (!config.databaseUrl) {
         dbUnavailable(res);

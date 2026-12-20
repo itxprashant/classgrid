@@ -15,6 +15,7 @@ export default function Footer() {
                 </span>
                 <span className="footer__credit">
                     <Link to="/feedback" className="footer__link">Report/Suggestion</Link>
+                    <Link to="/privacy" className="footer__link">Privacy</Link>
                     Built by DevClub
                     <a href="mailto:prashant@devclub.in" className="footer__link">prashant@devclub.in</a>
                 </span>

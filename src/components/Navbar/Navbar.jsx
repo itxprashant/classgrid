@@ -137,6 +137,14 @@ export default function Navbar() {
                     >
                         Report/Suggestion
                     </Link>
+                    <Link
+                        to="/account"
+                        className="nav__user-menu-item nav__user-menu-link"
+                        role="menuitem"
+                        onClick={() => setUserMenuOpen(false)}
+                    >
+                        Account
+                    </Link>
                     <button
                         type="button"
                         className="nav__user-menu-item"

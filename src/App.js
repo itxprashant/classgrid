@@ -18,9 +18,12 @@ import MyCalendar from './pages/MyCalendar';
 import RoomSchedules from './pages/RoomSchedules';
 import RoomDetail from './pages/RoomDetail';
 import Feedback from './pages/Feedback';
+import Account from './pages/Account';
+import Privacy from './pages/Privacy';
 import AdminGate from './pages/admin/AdminGate';
 import AdminShell from './pages/admin/AdminShell';
 import AdminDashboard from './pages/admin/AdminDashboard';
+import AdminUsers from './pages/admin/AdminUsers';
 import AdminFeedback from './pages/admin/AdminFeedback';
 import AdminReports from './pages/admin/AdminReports';
 import AdminAuditLog from './pages/admin/AdminAuditLog';
@@ -65,12 +68,18 @@ function AppChrome() {
                     <Route path="/admin" element={<AdminGate />}>
                         <Route element={<AdminShell />}>
                             <Route index element={<AdminDashboard />} />
+                            <Route path="users" element={<AdminUsers />} />
                             <Route path="feedback" element={<AdminFeedback />} />
                             <Route path="reports" element={<AdminReports />} />
                             <Route path="push" element={<AdminPush />} />
                             <Route path="logs" element={<AdminAuditLog />} />
                         </Route>
                     </Route>
+                    {/* Static legal + account pages: no catalog data required, so they
+                        stay outside SemesterDataGate (the privacy URL must load even
+                        when the API/DB is down). */}
+                    <Route path="/privacy" element={<Privacy />} />
+                    <Route path="/account" element={<Account />} />
                     <Route element={<SemesterDataGateWrapper />}>
                         <Route path="/" element={<RootRedirect />} />
                         <Route path="/plan" element={<Generator />} />

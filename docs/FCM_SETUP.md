@@ -54,7 +54,7 @@ returns `503 fcm_unconfigured`.
 4. Deploy API: `./deploy.sh --api`
 5. Ship a new APK with real `google-services.json` baked in:
    ```bash
-   ./scripts/release-android-apk.sh --build
+   ./scripts/release-android-apk.sh
    ```
 
 ## 4. Verification

@@ -4,15 +4,18 @@ import { useSemesterData } from '../data/SemesterDataContext';
 import SemesterDataGate from '../data/SemesterDataGate';
 import { fetchCourseOfferings, offeringToCourse } from '../utils/historyApi';
 import { fetchCourseStudents } from '../utils/coursesApi';
+import { useAuth } from '../auth/AuthContext';
 import { BranchPieChart, BranchYearPivotTable } from '../components/BranchAnalytics/BranchAnalytics';
 import './CourseRoster.css';
 
 export default function CourseRoster() {
     const { courseCode } = useParams();
     const { courses } = useSemesterData();
+    const { user, loading: authLoading, login } = useAuth();
     const [students, setStudents] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [needsLogin, setNeedsLogin] = useState(false);
     const [showBranches, setShowBranches] = useState(true);
     const [fallbackCourse, setFallbackCourse] = useState(null);
     const [activeSemester, setActiveSemester] = useState(null);
@@ -42,8 +45,15 @@ export default function CourseRoster() {
 
     useEffect(() => {
         let cancelled = false;
+        if (!user) {
+            setStudents([]);
+            setLoading(false);
+            setNeedsLogin(true);
+            return () => { cancelled = true; };
+        }
         setLoading(true);
         setError(null);
+        setNeedsLogin(false);
         fetchCourseStudents(courseCode)
             .then(({ students: rows }) => {
                 if (!cancelled) setStudents(rows);
@@ -58,7 +68,7 @@ export default function CourseRoster() {
                 if (!cancelled) setLoading(false);
             });
         return () => { cancelled = true; };
-    }, [courseCode]);
+    }, [courseCode, user]);
 
     if (!offeringsResolved) {
         return (
@@ -104,7 +114,23 @@ export default function CourseRoster() {
                     <p className="cr__subtitle">{course.courseName}</p>
                 </header>
 
-                {loading ? (
+                {needsLogin ? (
+                    <div className="empty panel">
+                        <strong>Sign in to view the roster</strong>
+                        <p className="muted">
+                            Enrolled student names and kerberos ids are only shown to
+                            signed-in IITD users.
+                        </p>
+                        <button
+                            type="button"
+                            className="btn btn--sm btn--primary"
+                            onClick={login}
+                            disabled={authLoading}
+                        >
+                            Login with IITD
+                        </button>
+                    </div>
+                ) : loading ? (
                     <div className="empty panel"><strong>Loading roster…</strong></div>
                 ) : error ? (
                     <div className="empty panel"><strong>{error}</strong></div>

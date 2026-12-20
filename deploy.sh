@@ -231,7 +231,7 @@ deploy_apk() {
     if [[ ! -f "$APK_SRC" ]]; then
         echo "APK not found: $APK_SRC" >&2
         echo "Build with: (cd app && flutter build apk --release)" >&2
-        echo "Or run: ./scripts/release-android-apk.sh --build" >&2
+        echo "Or run: ./scripts/release-android-apk.sh" >&2
         exit 1
     fi
 

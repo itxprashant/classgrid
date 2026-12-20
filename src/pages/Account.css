@@ -1,0 +1,102 @@
+.account {
+    padding-top: 96px;
+    padding-bottom: 64px;
+}
+
+.account__head {
+    margin-bottom: 28px;
+    max-width: 62ch;
+}
+
+.account__title {
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-size: 2.4rem;
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    margin: 0 0 10px;
+}
+
+.account__lede {
+    margin: 0;
+    font-size: var(--fs-15);
+    line-height: 1.55;
+    color: var(--ink-2);
+}
+
+.account__profile {
+    padding: 1.25rem 1.35rem;
+    margin-bottom: 1.5rem;
+}
+
+.account__profile .dl {
+    grid-template-columns: auto 1fr;
+    gap: 0.4rem 1.25rem;
+    margin: 0;
+}
+
+.account__danger {
+    padding: 1.25rem 1.35rem;
+    border-color: var(--danger-edge);
+    background: var(--danger-tint);
+}
+
+.account__danger .h2 {
+    margin-top: 0;
+    color: var(--danger);
+}
+
+.account__danger-lead {
+    font-size: var(--fs-15);
+    line-height: 1.55;
+    color: var(--ink);
+    margin: 0 0 0.75rem;
+}
+
+.account__danger-note {
+    font-size: var(--fs-14);
+    line-height: 1.55;
+    margin: 0 0 1.25rem;
+    max-width: 58ch;
+}
+
+.account__danger .form-field {
+    margin-bottom: 1rem;
+}
+
+.account__danger .status {
+    margin: 0 0 1rem;
+}
+
+.account__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.account__footer {
+    margin-top: 1.5rem;
+    font-size: var(--fs-13);
+}
+
+.account__link {
+    color: var(--accent-ink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+    .account {
+        padding: 88px 16px 48px;
+    }
+
+    .account__title {
+        font-size: 2rem;
+    }
+
+    .account__profile .dl {
+        grid-template-columns: 1fr;
+    }
+}

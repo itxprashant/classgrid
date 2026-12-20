@@ -13,6 +13,8 @@ abstract final class AppDrawerRoute {
   static const cgpa = 'cgpa';
   static const profExplorer = 'prof-explorer';
   static const studentExplorer = 'student-explorer';
+  static const account = 'account';
+  static const admin = 'admin';
   static const settings = 'settings';
   static const feedback = 'feedback';
   static const about = 'about';
@@ -39,6 +41,8 @@ class AppDrawer extends StatelessWidget {
     this.onOpenCgpaCalculator,
     this.onOpenProfExplorer,
     this.onOpenStudentExplorer,
+    this.onOpenAccount,
+    this.onOpenAdmin,
     this.onOpenSettings,
     this.onOpenFeedback,
     this.onOpenAbout,
@@ -53,6 +57,8 @@ class AppDrawer extends StatelessWidget {
   final VoidCallback? onOpenCgpaCalculator;
   final VoidCallback? onOpenProfExplorer;
   final VoidCallback? onOpenStudentExplorer;
+  final VoidCallback? onOpenAccount;
+  final VoidCallback? onOpenAdmin;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenFeedback;
   final VoidCallback? onOpenAbout;
@@ -171,6 +177,26 @@ class AppDrawer extends StatelessWidget {
                       onOpenStudentExplorer?.call();
                     },
                   ),
+                  if (auth.isAdmin) ...[
+                    const SizedBox(height: 8),
+                    Divider(height: 1, indent: 20, endIndent: 20, color: T.line),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                      child: Text(
+                        'Admin',
+                        style: AppText.mono(size: T.fs12, color: T.ink3, letterSpacing: 0.12),
+                      ),
+                    ),
+                    _DrawerTile(
+                      label: 'Admin panel',
+                      icon: Icons.admin_panel_settings_outlined,
+                      selected: drawerRoute == AppDrawerRoute.admin,
+                      onTap: () {
+                        Navigator.pop(context);
+                        onOpenAdmin?.call();
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Divider(height: 1, indent: 20, endIndent: 20, color: T.line),
                   Padding(
@@ -189,6 +215,16 @@ class AppDrawer extends StatelessWidget {
                       onOpenSettings?.call();
                     },
                   ),
+                  if (auth.isLoggedIn)
+                    _DrawerTile(
+                      label: 'Account',
+                      icon: Icons.badge_outlined,
+                      selected: drawerRoute == AppDrawerRoute.account,
+                      onTap: () {
+                        Navigator.pop(context);
+                        onOpenAccount?.call();
+                      },
+                    ),
                   _DrawerTile(
                     label: 'Suggest a feature',
                     icon: Icons.lightbulb_outline,

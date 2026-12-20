@@ -98,21 +98,32 @@
 /* Toolbar */
 .ce__toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-end;
-    gap: 16px;
+    gap: 12px 16px;
     margin-bottom: 20px;
     overflow: visible;
 }
 
 .ce__search {
     position: relative;
-    flex: 1 1 auto;
+    flex: 1 1 240px;
     min-width: 0;
 }
 
 .ce__dept-field {
     flex: 0 0 auto;
-    width: min(220px, 100%);
+    width: min(190px, 100%);
+}
+
+.ce__filter-field {
+    flex: 0 0 auto;
+    width: min(140px, 100%);
+}
+
+.ce__clear-filters {
+    flex: 0 0 auto;
+    margin-bottom: 6px;
 }
 
 .ce__search-icon {
@@ -381,7 +392,8 @@
         gap: 8px;
     }
 
-    .ce__dept-field {
+    .ce__dept-field,
+    .ce__filter-field {
         width: 100%;
     }
 

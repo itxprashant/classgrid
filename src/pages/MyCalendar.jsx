@@ -13,6 +13,7 @@ import {
     parseDateKey,
 } from '../utils/semesterSchedule';
 import { buildClassesByDate, formatSessionTime, loadPlannerState } from '../utils/plannerClasses';
+import { enrichCoursesWithCatalogHalls } from '../utils/plannerLocal';
 import {
     EVENT_TYPES,
     EVENT_SCHEDULES,
@@ -35,6 +36,17 @@ import {
     patchPersonalEvent,
     removePersonalEvent,
 } from '../utils/personalEventsApi';
+import {
+    cancellationMatchKey,
+    createCancelledClass,
+    fetchCancelledClasses,
+    indexCancellations,
+    removeCancelledClass,
+} from '../utils/cancelledClassesApi';
+import {
+    loadCalendarDisplayPrefs,
+    saveCalendarDisplayPrefs,
+} from '../utils/calendarDisplayPrefs';
 import {
     createLocalPersonalEvent,
     loadLocalPersonalEvents,
@@ -339,6 +351,10 @@ function MycalDayModalContent({
     showClasses,
     eventsByDate,
     classesByDate,
+    cancellationsByKey,
+    onToggleClassCancel,
+    classCancelBusyId,
+    user,
     openEdit,
     chooseCreateMode,
     dayDelightClass = '',
@@ -468,8 +484,9 @@ function MycalDayModalContent({
                         <p className="mycal__day-empty">No classes today.</p>
                     ) : !showClasses ? (
                         <p className="mycal__day-empty mycal__day-empty--hint">
-                            Enable <strong>Show classes</strong> in the toolbar
-                            to overlay your planner timetable here.
+                            Turn on <strong>Show classes</strong> under{' '}
+                            <strong>Configure</strong> in the toolbar to overlay
+                            your planner timetable here.
                         </p>
                     ) : dayClasses.length === 0 ? (
                         <p className="mycal__day-empty">No classes on this day.</p>
@@ -480,13 +497,34 @@ function MycalDayModalContent({
                                 (useTimeline ? ' mycal__day-list--timeline' : '')
                             }
                         >
-                            {dayClasses.map((s) => (
+                            {dayClasses.map((s) => {
+                                const cancelKey = cancellationMatchKey({
+                                    date: key,
+                                    courseCode: s.courseCode,
+                                    kind: s.kind,
+                                    start: s.start,
+                                    end: s.end,
+                                });
+                                const cancellation = cancellationsByKey?.get(cancelKey);
+                                const cancelled = Boolean(cancellation);
+                                const busy =
+                                    classCancelBusyId === s.id ||
+                                    (cancellation && classCancelBusyId === cancellation.id);
+                                return (
                                 <li
                                     key={s.id}
-                                    className={`mycal__day-item mycal__day-item--${s.kind}`}
+                                    className={
+                                        `mycal__day-item mycal__day-item--${s.kind}` +
+                                        (cancelled ? ' mycal__day-item--cancelled' : '')
+                                    }
                                 >
                                     <span
-                                        className={`mycal__day-item-kind mycal__day-item-kind--${s.kind} mono`}
+                                        className={
+                                            `mycal__day-item-kind mono` +
+                                            (cancelled
+                                                ? ' mycal__day-item-kind--cancelled'
+                                                : ` mycal__day-item-kind--${s.kind}`)
+                                        }
                                         aria-hidden="true"
                                     >
                                         {s.kind === 'lecture'
@@ -500,6 +538,11 @@ function MycalDayModalContent({
                                     <span className="mycal__day-item-main">
                                         <span className="mycal__day-item-title mono">
                                             {s.courseCode}
+                                            {cancelled ? (
+                                                <span className="mycal__day-item-cancelled">
+                                                    {' '}(cancelled)
+                                                </span>
+                                            ) : null}
                                         </span>
                                         <span className="mycal__day-item-meta mono">
                                             {s.timeLabel}–
@@ -508,9 +551,43 @@ function MycalDayModalContent({
                                                 ? ` · ${s.location}`
                                                 : ''}
                                         </span>
+                                        {cancelled && cancellation?.createdBy ? (
+                                            <EventActorLine
+                                                label="Cancelled by"
+                                                actor={cancellation.createdBy}
+                                            />
+                                        ) : null}
+                                        {cancelled ? (
+                                            <p className="mycal__day-item-hint">
+                                                Any signed-in student can undo this.
+                                            </p>
+                                        ) : null}
                                     </span>
+                                    <button
+                                        type="button"
+                                        className={
+                                            'btn btn--sm' +
+                                            (cancelled ? ' btn--ghost' : ' btn--ghost mycal__day-cancel-btn')
+                                        }
+                                        disabled={busy}
+                                        onClick={() => onToggleClassCancel?.(s, key, cancellation)}
+                                        title={
+                                            cancelled
+                                                ? 'Remove the cancel marking (any signed-in student)'
+                                                : undefined
+                                        }
+                                    >
+                                        {busy
+                                            ? '…'
+                                            : cancelled
+                                              ? 'Undo cancel'
+                                              : user
+                                                ? 'Cancel class'
+                                                : 'Sign in to cancel'}
+                                    </button>
                                 </li>
-                            ))}
+                                );
+                            })}
                         </ul>
                     )}
                 </section>
@@ -659,20 +736,51 @@ export default function MyCalendar() {
     const [weekAnchor, setWeekAnchor] = useState(today);
 
     const [events, setEvents] = useState([]);
+    const [cancellations, setCancellations] = useState([]);
     const [eventsLoading, setEventsLoading] = useState(true);
     const [eventsError, setEventsError] = useState(null);
     const [saving, setSaving] = useState(false);
+    const [classCancelBusyId, setClassCancelBusyId] = useState(null);
     const [modal, setModal] = useState(null);
     const [eventFormView, setEventFormView] = useState('form');
     const [reportingEvent, setReportingEvent] = useState(null);
-    const [showClasses, setShowClasses] = useState(true);
+    const [showClasses, setShowClasses] = useState(
+        () => loadCalendarDisplayPrefs().showClasses,
+    );
+    const [showCancelledClasses, setShowCancelledClasses] = useState(
+        () => loadCalendarDisplayPrefs().showCancelledClasses,
+    );
+    const [configureOpen, setConfigureOpen] = useState(false);
     const [academicCalOpen, setAcademicCalOpen] = useState(false);
     const [upcomingExpanded, setUpcomingExpanded] = useState(false);
     const [enrolledCodes, setEnrolledCodes] = useState([]);
     const migratedLocalRef = useRef(false);
     const modalDialogRef = useRef(null);
     const reportDialogRef = useRef(null);
+    const configureRef = useRef(null);
     const [dayPopoverStyle, setDayPopoverStyle] = useState(null);
+
+    useEffect(() => {
+        saveCalendarDisplayPrefs({ showClasses, showCancelledClasses });
+    }, [showClasses, showCancelledClasses]);
+
+    useEffect(() => {
+        if (!configureOpen) return undefined;
+        const onPointer = (e) => {
+            if (configureRef.current && !configureRef.current.contains(e.target)) {
+                setConfigureOpen(false);
+            }
+        };
+        const onKey = (e) => {
+            if (e.key === 'Escape') setConfigureOpen(false);
+        };
+        document.addEventListener('mousedown', onPointer);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', onPointer);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, [configureOpen]);
 
     const plannerCourses = useMemo(() => loadPlannerCourses(), []);
     const courseOptions = useMemo(() => buildCourseOptions(catalogCourses), [catalogCourses]);
@@ -746,6 +854,7 @@ export default function MyCalendar() {
     const reloadEvents = useCallback(async () => {
         if (!fetchRange) {
             setEvents([]);
+            setCancellations([]);
             setEventsLoading(false);
             setEventsError(null);
             return;
@@ -761,6 +870,14 @@ export default function MyCalendar() {
                           courses: fetchCourseCodes,
                       })
                     : Promise.resolve([]);
+            const cancellationsPromise =
+                fetchCourseCodes.length > 0
+                    ? fetchCancelledClasses({
+                          from: fetchRange.from,
+                          to: fetchRange.to,
+                          courses: fetchCourseCodes,
+                      })
+                    : Promise.resolve([]);
             const personalPromise = user
                 ? fetchPersonalEvents({ from: fetchRange.from, to: fetchRange.to })
                 : Promise.resolve(
@@ -769,8 +886,13 @@ export default function MyCalendar() {
                           to: fetchRange.to,
                       })
                   );
-            const [shared, personal] = await Promise.all([sharedPromise, personalPromise]);
+            const [shared, personal, cancelled] = await Promise.all([
+                sharedPromise,
+                personalPromise,
+                cancellationsPromise,
+            ]);
             setEvents([...shared, ...personal]);
+            setCancellations(cancelled);
         } catch (e) {
             const msg =
                 e.status === 414
@@ -778,6 +900,7 @@ export default function MyCalendar() {
                     : e.message || 'Could not load events';
             setEventsError(msg);
             setEvents([]);
+            setCancellations([]);
         } finally {
             setEventsLoading(false);
         }
@@ -805,21 +928,27 @@ export default function MyCalendar() {
         };
     }, [user, reloadEvents]);
 
+    // Persist catalog venue refreshes even if the user never opens Plan.
+    useEffect(() => {
+        const { courses, timetableData } = loadPlannerState();
+        const { courses: enriched, changed } = enrichCoursesWithCatalogHalls(
+            courses,
+            catalogCourses,
+        );
+        if (!changed) return;
+        try {
+            localStorage.setItem('selectedCourses', JSON.stringify(enriched));
+            localStorage.setItem('timetableData', JSON.stringify(timetableData));
+        } catch {
+            // ignore quota / private mode
+        }
+    }, [catalogCourses]);
+
     const classesByDate = useMemo(() => {
         if (!includePlannerClasses || !schedule) return new Map();
         const { courses, timetableData } = loadPlannerState();
-        // Enrich stale plans (saved before venue sync) with live catalog halls.
-        const hallByCode = new Map(
-            (catalogCourses || [])
-                .filter((c) => c?.courseCode && c.lectureHall)
-                .map((c) => [c.courseCode, c.lectureHall])
-        );
-        const enriched = courses.map((c) => {
-            if (!c?.courseCode) return c;
-            if (c.lectureHall) return c;
-            const hall = hallByCode.get(c.courseCode);
-            return hall ? { ...c, lectureHall: hall } : c;
-        });
+        // Prefer live catalog halls over the plan snapshot (venue sync).
+        const enriched = enrichCoursesWithCatalogHalls(courses, catalogCourses).courses;
         // `schedule` in deps: rebuild when academic calendar is ready so holidays
         // (e.g. Milad-un-Nabi) suppress planner classes the same as Android.
         return buildClassesByDate(gridDates, enriched, timetableData);
@@ -839,6 +968,66 @@ export default function MyCalendar() {
         }
         return map;
     }, [events]);
+
+    const cancellationsByKey = useMemo(
+        () => indexCancellations(cancellations),
+        [cancellations],
+    );
+
+    /** Classes for month/week overlays — respects “show cancelled classes”. */
+    const visibleClassesByDate = useMemo(() => {
+        if (showCancelledClasses) return classesByDate;
+        const map = new Map();
+        for (const [dateKey, list] of classesByDate.entries()) {
+            const filtered = list.filter((s) => {
+                const key = cancellationMatchKey({
+                    date: dateKey,
+                    courseCode: s.courseCode,
+                    kind: s.kind,
+                    start: s.start,
+                    end: s.end,
+                });
+                return !cancellationsByKey.has(key);
+            });
+            if (filtered.length > 0) map.set(dateKey, filtered);
+        }
+        return map;
+    }, [classesByDate, cancellationsByKey, showCancelledClasses]);
+
+    const handleToggleClassCancel = useCallback(
+        async (session, dateKey, existing) => {
+            if (!user) {
+                login();
+                return;
+            }
+            const busyId = existing?.id || session.id;
+            setClassCancelBusyId(busyId);
+            setEventsError(null);
+            try {
+                if (existing?.id) {
+                    await removeCancelledClass(existing.id);
+                } else {
+                    await createCancelledClass({
+                        courseCode: session.courseCode,
+                        date: dateKey,
+                        kind: session.kind,
+                        start: session.start,
+                        end: session.end,
+                    });
+                }
+                await reloadEvents();
+            } catch (err) {
+                if (err.code === 'not_authenticated') {
+                    login();
+                } else {
+                    setEventsError(err.message || 'Could not update class cancellation');
+                }
+            } finally {
+                setClassCancelBusyId(null);
+            }
+        },
+        [user, login, reloadEvents],
+    );
 
     const upcoming = useMemo(() => {
         return [...events]
@@ -1134,18 +1323,40 @@ export default function MyCalendar() {
               : 'New course event'
         : '';
 
-    const renderClassChip = (s) => (
+    const renderClassChip = (s, dateKey) => {
+        const cancellation = cancellationsByKey.get(
+            cancellationMatchKey({
+                date: dateKey,
+                courseCode: s.courseCode,
+                kind: s.kind,
+                start: s.start,
+                end: s.end,
+            }),
+        );
+        const cancelled = Boolean(cancellation);
+        return (
         <span
             key={s.id}
-            className={`mycal__class-chip mycal__class-chip--${s.kind}`}
-            title={`${s.courseCode} ${s.kindLabel} ${s.timeLabel}–${formatSessionTime(s.end)}`}
+            className={
+                `mycal__class-chip` +
+                (cancelled
+                    ? ' mycal__class-chip--cancelled'
+                    : ` mycal__class-chip--${s.kind}`)
+            }
+            title={
+                cancelled
+                    ? `${s.courseCode} ${s.kindLabel} ${s.timeLabel}–${formatSessionTime(s.end)} (cancelled)`
+                    : `${s.courseCode} ${s.kindLabel} ${s.timeLabel}–${formatSessionTime(s.end)}`
+            }
         >
             <span className="mycal__class-chip-code mono">{s.courseCode}</span>
             <span className="mycal__class-chip-meta">
+                {cancelled ? '(cancelled) ' : ''}
                 {s.kindLabel} {s.timeLabel}
             </span>
         </span>
-    );
+        );
+    };
 
     const renderEventChip = (e) => (
         <span
@@ -1286,14 +1497,42 @@ export default function MyCalendar() {
                     </button>
                 </div>
                 <div className="mycal__toolbar-actions">
-                    <label className="mycal__show-classes">
-                        <input
-                            type="checkbox"
-                            checked={showClasses}
-                            onChange={(e) => setShowClasses(e.target.checked)}
-                        />
-                        <span>Show classes</span>
-                    </label>
+                    <div className="mycal__configure" ref={configureRef}>
+                        <button
+                            type="button"
+                            className="btn btn--sm"
+                            onClick={() => setConfigureOpen((v) => !v)}
+                            aria-expanded={configureOpen}
+                            aria-haspopup="menu"
+                        >
+                            Configure
+                            <span className="mycal__configure-chevron" aria-hidden="true">
+                                ▾
+                            </span>
+                        </button>
+                        {configureOpen && (
+                            <div className="mycal__configure-menu" role="menu">
+                                <label className="mycal__configure-item">
+                                    <input
+                                        type="checkbox"
+                                        checked={showClasses}
+                                        onChange={(e) => setShowClasses(e.target.checked)}
+                                    />
+                                    <span>Show classes</span>
+                                </label>
+                                <label className="mycal__configure-item">
+                                    <input
+                                        type="checkbox"
+                                        checked={showCancelledClasses}
+                                        onChange={(e) =>
+                                            setShowCancelledClasses(e.target.checked)
+                                        }
+                                    />
+                                    <span>Show cancelled classes</span>
+                                </label>
+                            </div>
+                        )}
+                    </div>
                     <button
                         type="button"
                         className="btn btn--sm btn--primary"
@@ -1344,7 +1583,7 @@ export default function MyCalendar() {
                             const academic = getAcademicDay(date);
                             const dayClasses =
                                 includePlannerClasses && academic.hasClasses
-                                    ? classesByDate.get(key) || []
+                                    ? visibleClassesByDate.get(key) || []
                                     : [];
                             const isToday = key === todayKey;
                             const isWeekend = academic.type === 'weekend';
@@ -1411,7 +1650,7 @@ export default function MyCalendar() {
                                         >
                                             {dayClasses
                                                 .slice(0, MAX_CELL_CLASSES)
-                                                .map(renderClassChip)}
+                                                .map((s) => renderClassChip(s, key))}
                                             {dayClasses.length > MAX_CELL_CLASSES && (
                                                 <span className="mycal__cell-more mono">
                                                     +{dayClasses.length - MAX_CELL_CLASSES} class
@@ -1446,8 +1685,9 @@ export default function MyCalendar() {
                 <div className="mycal__week-board">
                     <CalendarWeekGrid
                         weekDates={weekDates}
-                        classesByDate={classesByDate}
+                        classesByDate={visibleClassesByDate}
                         eventsByDate={eventsByDate}
+                        cancellationsByKey={cancellationsByKey}
                         showClasses={showClasses}
                         todayKey={todayKey}
                         fmtFull={fmtFull}
@@ -1627,6 +1867,10 @@ export default function MyCalendar() {
                                     showClasses={includePlannerClasses}
                                     eventsByDate={eventsByDate}
                                     classesByDate={classesByDate}
+                                    cancellationsByKey={cancellationsByKey}
+                                    onToggleClassCancel={handleToggleClassCancel}
+                                    classCancelBusyId={classCancelBusyId}
+                                    user={user}
                                     openEdit={openEdit}
                                     chooseCreateMode={chooseCreateMode}
                                 />

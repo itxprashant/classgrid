@@ -5,6 +5,8 @@ export const AUDIT_ACTIONS = [
             { id: 'course_event.created', label: 'Course event created' },
             { id: 'course_event.updated', label: 'Course event updated' },
             { id: 'course_event.deleted', label: 'Course event deleted' },
+            { id: 'cancelled_class.created', label: 'Class cancelled' },
+            { id: 'cancelled_class.deleted', label: 'Class cancellation removed' },
         ],
     },
     {
@@ -59,6 +61,7 @@ export const AUDIT_ACTIONS = [
 
 export const AUDIT_TARGET_KINDS = [
     { id: 'course_event', label: 'Course event' },
+    { id: 'cancelled_class', label: 'Cancelled class' },
     { id: 'personal_event', label: 'Personal event' },
     { id: 'occupied_room', label: 'Occupied room' },
     { id: 'course_policy', label: 'Course policy' },

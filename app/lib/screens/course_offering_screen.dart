@@ -11,6 +11,7 @@ import '../models/course_offering.dart';
 import '../models/enrolled_student.dart';
 import '../models/instructor_ref.dart';
 import '../models/session.dart';
+import '../state/auth_provider.dart';
 import '../state/planner_store.dart';
 import '../theme/app_palette_scope.dart';
 import '../theme/app_theme.dart';
@@ -93,6 +94,13 @@ class _CourseOfferingScreenState extends State<CourseOfferingScreen> {
       _rosterLoading = true;
       _rosterError = null;
     });
+    if (!context.read<AuthProvider>().isLoggedIn) {
+      setState(() {
+        _rosterLoading = false;
+        _students = [];
+      });
+      return;
+    }
     try {
       final roster = await context.read<CoursesApi>().fetchCourseStudents(
             widget.courseCode,
@@ -107,7 +115,10 @@ class _CourseOfferingScreenState extends State<CourseOfferingScreen> {
       if (!mounted) return;
       setState(() {
         _rosterLoading = false;
-        _rosterError = e is ApiException ? e.message : 'Could not load roster';
+        _students = [];
+        _rosterError = e is ApiException && e.code == 'not_authenticated'
+            ? null
+            : (e is ApiException ? e.message : 'Could not load roster');
       });
     }
   }
@@ -161,6 +172,7 @@ class _CourseOfferingScreenState extends State<CourseOfferingScreen> {
     final onPlan = planner.selectedCourses.any((c) => c.courseCode == course.courseCode);
     final instructors = _instructors(offering);
     final strength = (offering.currentStrength ?? '').trim();
+    final loggedIn = context.watch<AuthProvider>().isLoggedIn;
 
     return ScreenShell(
       eyebrow: 'Courses',
@@ -258,6 +270,10 @@ class _CourseOfferingScreenState extends State<CourseOfferingScreen> {
           const SizedBox(height: T.space12),
           if (_rosterLoading)
             const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+          else if (!loggedIn)
+            const LoginRequired(
+              message: 'Sign in with your IITD account to view enrolled students.',
+            )
           else if (_rosterError != null)
             EmptyState(
               message: _rosterError!,

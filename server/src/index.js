@@ -20,7 +20,9 @@ const historyRouter = require('./history');
 const coursePoliciesRouter = require('./coursePolicies');
 const feedbackRouter = require('./feedback');
 const reportsRouter = require('./reports');
+const cancelledClassesRouter = require('./cancelledClasses');
 const fcmTokensRouter = require('./fcmTokens');
+const accountRouter = require('./account');
 const adminRouter = require('./admin');
 
 const app = express();
@@ -48,7 +50,9 @@ app.use('/api', historyRouter);
 app.use('/api', coursePoliciesRouter);
 app.use('/api', feedbackRouter);
 app.use('/api', reportsRouter);
+app.use('/api', cancelledClassesRouter);
 app.use('/api', fcmTokensRouter);
+app.use('/api', accountRouter);
 app.use('/api/admin', adminRouter);
 
 app.get('/', (req, res) => {

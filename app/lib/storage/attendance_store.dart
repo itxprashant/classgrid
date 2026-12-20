@@ -38,10 +38,12 @@ class AttendanceStore extends ChangeNotifier {
 
   static const _bucketsKey = 'cg_attendance_buckets';
   static const _thresholdsKey = 'cg_attendance_thresholds';
+  static const _kindThresholdsKey = 'cg_attendance_kind_thresholds';
   static const _markNotifyKey = 'cg_attendance_mark_notify';
 
   final Map<String, AttendanceBucket> _buckets = {};
   final Map<String, int> _courseThresholds = {};
+  final Map<String, int> _kindThresholds = {};
   bool _loaded = false;
   bool _syncing = false;
   bool _useApi = false;
@@ -67,6 +69,11 @@ class AttendanceStore extends ChangeNotifier {
 
   int thresholdFor(String courseCode) =>
       _courseThresholds[courseCode] ?? kDefaultAttendanceThreshold;
+
+  /// Per-session-kind override (e.g. separate lab vs lecture requirement).
+  /// Falls back to the course-level threshold when unset.
+  int thresholdForKind(String courseCode, String sessionKind) =>
+      _kindThresholds['$courseCode|$sessionKind'] ?? thresholdFor(courseCode);
   AttendanceNavTarget? consumePendingNav() {
     final v = _pendingNav;
     _pendingNav = null;
@@ -102,6 +109,7 @@ class AttendanceStore extends ChangeNotifier {
 
   Future<void> _loadThresholds() async {
     _courseThresholds.clear();
+    _kindThresholds.clear();
     try {
       final raw = _prefs.getString(_thresholdsKey);
       if (raw != null) {
@@ -115,6 +123,18 @@ class AttendanceStore extends ChangeNotifier {
           }
         }
       }
+      final rawKind = _prefs.getString(_kindThresholdsKey);
+      if (rawKind != null) {
+        final parsed = jsonDecode(rawKind);
+        if (parsed is Map) {
+          for (final e in parsed.entries) {
+            final key = e.key.toString().trim();
+            final v = e.value;
+            if (key.isEmpty || !key.contains('|') || v is! num) continue;
+            _kindThresholds[key] = v.toInt().clamp(50, 100);
+          }
+        }
+      }
       // Legacy global threshold → default only (not copied to every course).
       final legacy = _prefs.getInt('cg_attendance_threshold');
       if (legacy != null && _courseThresholds.isEmpty) {
@@ -125,6 +145,7 @@ class AttendanceStore extends ChangeNotifier {
 
   Future<void> _persistThresholds() async {
     await _prefs.setString(_thresholdsKey, jsonEncode(_courseThresholds));
+    await _prefs.setString(_kindThresholdsKey, jsonEncode(_kindThresholds));
   }
 
   Future<void> _loadFromPrefs() async {
@@ -178,6 +199,25 @@ class AttendanceStore extends ChangeNotifier {
       _courseThresholds.remove(code);
     } else {
       _courseThresholds[code] = clamped;
+    }
+    await _persistThresholds();
+    notifyListeners();
+  }
+
+  Future<void> setKindThreshold(
+    String courseCode,
+    String sessionKind,
+    int value,
+  ) async {
+    final code = courseCode.trim();
+    final kind = sessionKind.trim();
+    if (code.isEmpty || kind.isEmpty) return;
+    final clamped = value.clamp(50, 100);
+    final key = '$code|$kind';
+    if (clamped == thresholdFor(code)) {
+      _kindThresholds.remove(key);
+    } else {
+      _kindThresholds[key] = clamped;
     }
     await _persistThresholds();
     notifyListeners();

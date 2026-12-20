@@ -211,8 +211,10 @@ class _PlanScreenState extends State<PlanScreen> {
     if (result != null) {
       planner.updateCourseTimings(
         course.courseCode,
+        lecture: result['lecture'],
         tutorial: result['tutorial'],
         lab: result['lab'],
+        setLecture: result.containsKey('lecture'),
         setTutorial: result.containsKey('tutorial'),
         setLab: result.containsKey('lab'),
       );
@@ -325,7 +327,6 @@ class _PlanScreenState extends State<PlanScreen> {
 
   Widget _courseTile(SelectedCourse course, PlannerStore planner) {
     final td = planner.timetableData[course.courseCode];
-    final canEdit = course.tutorial || course.lab;
     return Container(
       margin: const EdgeInsets.fromLTRB(T.space16, 0, T.space16, T.space8),
       decoration: BoxDecoration(
@@ -357,12 +358,11 @@ class _PlanScreenState extends State<PlanScreen> {
           ]),
         ),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (canEdit)
-            IconButton(
-              tooltip: 'Edit sessions',
-              icon: const Icon(Icons.edit_calendar_outlined, size: 20),
-              onPressed: () => _openEditTiming(course, planner),
-            ),
+          IconButton(
+            tooltip: 'Edit sessions',
+            icon: const Icon(Icons.edit_calendar_outlined, size: 20),
+            onPressed: () => _openEditTiming(course, planner),
+          ),
           IconButton(
             tooltip: 'Remove',
             icon: const Icon(Icons.delete_outline, size: 20),

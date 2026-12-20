@@ -1,7 +1,7 @@
 {
   "sourcePdf": "Room_Allotment_Chart.pdf",
   "sourceSemester": "2601",
-  "generatedAt": "2026-07-18T12:56:06Z",
+  "generatedAt": "2026-08-03T07:11:01Z",
   "rooms": [
     "II LT 1",
     "II LT 2",
@@ -72,14 +72,13 @@
     "LH 621",
     "LH 622",
     "LH 623",
+    "TX 120",
     "V 344",
     "V 417",
     "V 418",
-    "V732",
-    "V800",
-    "V810",
     "VI LT 1",
     "VI LT 2",
-    "VI 301"
+    "VI 301",
+    "WS 101"
   ]
 }

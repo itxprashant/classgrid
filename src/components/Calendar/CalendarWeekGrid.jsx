@@ -113,7 +113,7 @@ function eventTiming(evt) {
 }
 
 function WeekBlock({ item }) {
-    const { colIdx, start, end, compact, className, title, body, sub, loc, onClick } = item;
+    const { colIdx, start, end, compact, className, title, body, sub, loc, onClick, cancelled } = item;
     const span = durationHours(start, end);
     const hall = shortHall(loc);
     // ≤1h blocks can't fit four lines without clipping glyphs — fold LH into type.
@@ -125,6 +125,7 @@ function WeekBlock({ item }) {
         <div
             className={
                 `tt-block ${className}` +
+                (cancelled ? ' tt-block--cancelled' : '') +
                 (compact ? ' tt-block--compact' : '') +
                 (onClick ? ' tt-block--btn' : '')
             }
@@ -152,7 +153,11 @@ function WeekBlock({ item }) {
         >
             <div className="tt-block__body">
                 <span className="tt-block__code">{body}</span>
-                {typeLine ? <span className="tt-block__type">{typeLine}</span> : null}
+                {cancelled ? (
+                    <span className="tt-block__type">(cancelled)</span>
+                ) : typeLine ? (
+                    <span className="tt-block__type">{typeLine}</span>
+                ) : null}
                 <span className="tt-block__time mono">
                     {formatTime(start)}–{formatTime(end)}
                 </span>
@@ -214,6 +219,7 @@ function CalendarWeekGrid({
     weekDates,
     classesByDate,
     eventsByDate,
+    cancellationsByKey,
     showClasses,
     todayKey,
     fmtFull,
@@ -238,17 +244,39 @@ function CalendarWeekGrid({
                 for (const s of classes) {
                     const kindLabel = KIND_TYPE[s.kind] || s.kindLabel;
                     const loc = (s.location || '').trim();
+                    const cancelKey = [
+                        key,
+                        String(s.courseCode || '').toUpperCase(),
+                        s.kind,
+                        s.start,
+                        s.end,
+                    ].join('|');
+                    const cancelled = Boolean(
+                        cancellationsByKey && cancellationsByKey.get(cancelKey),
+                    );
                     timed.push({
-                        id: `c-${s.id}`,
+                        // s.id has no date — the same class repeats across columns
+                        // (e.g. Tue/Wed/Fri), so scope the React key to this date or
+                        // duplicate keys orphan stale blocks on week/toggle changes.
+                        id: `c-${key}-${s.id}`,
                         kind: 'class',
                         colIdx,
                         start: s.start,
                         end: s.end,
-                        className: `tt-block--${s.kind}`,
+                        className: cancelled
+                            ? 'tt-block--cancelled'
+                            : `tt-block--${s.kind}`,
                         body: s.courseCode,
-                        sub: kindLabel,
-                        loc,
-                        title: `${s.courseCode} ${kindLabel} — ${formatTime(s.start)} to ${formatTime(s.end)}${loc ? ` · ${loc}` : ''}`,
+                        sub: cancelled ? '(cancelled)' : kindLabel,
+                        loc: cancelled ? '' : loc,
+                        cancelled,
+                        title: cancelled
+                            ? `${s.courseCode} ${kindLabel} — cancelled`
+                            : `${s.courseCode} ${kindLabel} — ${formatTime(s.start)} to ${formatTime(s.end)}${loc ? ` · ${loc}` : ''}`,
+                        onClick: (e) => {
+                            e.stopPropagation();
+                            openDayView(key, date);
+                        },
                     });
                 }
 
@@ -309,7 +337,17 @@ function CalendarWeekGrid({
                     dow: WEEKDAY_SHORT[colIdx],
                 };
             }),
-        [weekDates, classesByDate, eventsByDate, showClasses, todayKey, fmtFull, openEdit]
+        [
+            weekDates,
+            classesByDate,
+            eventsByDate,
+            cancellationsByKey,
+            showClasses,
+            todayKey,
+            fmtFull,
+            openEdit,
+            openDayView,
+        ]
     );
 
     const hasAnyTimed = columns.some((c) => c.timed.length > 0);

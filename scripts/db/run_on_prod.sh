@@ -153,6 +153,7 @@ sync_script_inputs() {
         import_catalog.js)
             rsync_if_exists "${REPO_ROOT}/data/Courses_Offered.csv" "data/Courses_Offered.csv"
             rsync_if_exists "${REPO_ROOT}/data/academic_calendar.json" "data/academic_calendar.json"
+            rsync_if_exists "${REPO_ROOT}/server/src/parse_instructors.js" "server/src/parse_instructors.js"
             ;;
         import_extra_occupied.js)
             rsync_if_exists "${REPO_ROOT}/data/extra_occupied.json" "data/extra_occupied.json"
@@ -179,7 +180,7 @@ sync_script_inputs() {
             rsync_if_exists "${REPO_ROOT}/data/Room_Allotment_Chart.pdf" "data/Room_Allotment_Chart.pdf"
             rsync_if_exists "${REPO_ROOT}/data/venue_map.json" "data/venue_map.json"
             ;;
-        backfill_instructors.js|activate_semester.js|refresh_semester_labels.js|check_semester.sh)
+        backfill_instructors.js|activate_semester.js|refresh_semester_labels.js|check_semester.sh|update_course_slot.js)
             rsync_if_exists "${REPO_ROOT}/server/src/parse_instructors.js" "server/src/parse_instructors.js"
             ;;
         *)

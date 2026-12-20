@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/reminder_schedule.dart';
+import '../notifications/class_notification_service.dart';
 import '../storage/attendance_store.dart';
 import '../storage/reminder_store.dart';
 import '../state/planner_store.dart';
@@ -94,6 +95,9 @@ class NotificationSettingsScreen extends StatelessWidget {
                 ),
                 value: attendance.markNotifyEnabled,
                 onChanged: (v) async {
+                  if (v) {
+                    await ClassNotificationService.instance.requestAndroidPermissions();
+                  }
                   await attendance.setMarkNotifyEnabled(v);
                   await attendance.onPlannerChanged(
                     courses: planner.selectedCourses,

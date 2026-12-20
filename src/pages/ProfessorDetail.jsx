@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
 import {
     compareSemesterCodeDesc,
     fetchInstructorOfferings,
@@ -24,10 +25,12 @@ function titleWithEmphasis(name) {
 
 export default function ProfessorDetail() {
     const { email: emailParam } = useParams();
+    const { user, loading: authLoading, login } = useAuth();
     const email = decodeURIComponent(emailParam || '').trim().toLowerCase();
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [needsLogin, setNeedsLogin] = useState(false);
 
     useEffect(() => {
         if (!email.includes('@')) {
@@ -35,19 +38,30 @@ export default function ProfessorDetail() {
             setLoading(false);
             return undefined;
         }
+        if (!user) {
+            setLoading(false);
+            setNeedsLogin(true);
+            setData(null);
+            return undefined;
+        }
         setLoading(true);
         setError(null);
+        setNeedsLogin(false);
         fetchInstructorOfferings(email)
             .then((payload) => {
                 setData(payload);
                 setLoading(false);
             })
-            .catch(() => {
-                setError('Could not load offerings for this instructor.');
+            .catch((e) => {
+                if (e && e.message === 'not_authenticated') {
+                    setNeedsLogin(true);
+                } else {
+                    setError('Could not load offerings for this instructor.');
+                }
                 setLoading(false);
             });
         return undefined;
-    }, [email]);
+    }, [email, user]);
 
     const sortedOfferings = useMemo(
         () => sortOfferingsBySemesterDesc(data?.offerings || []),
@@ -69,6 +83,27 @@ export default function ProfessorDetail() {
         return (
             <div className="pd page">
                 <div className="empty panel"><strong>Loading offerings…</strong></div>
+            </div>
+        );
+    }
+
+    if (needsLogin) {
+        return (
+            <div className="pd page">
+                <div className="empty panel">
+                    <strong>Sign in to view instructor records</strong>
+                    <p className="muted">
+                        Offerings for a professor are only available to signed-in IITD users.
+                    </p>
+                    <button
+                        type="button"
+                        className="btn btn--sm btn--primary"
+                        onClick={login}
+                        disabled={authLoading}
+                    >
+                        Login with IITD
+                    </button>
+                </div>
             </div>
         );
     }

@@ -76,11 +76,19 @@ Routes (declared in [src/App.js](src/App.js)):
   institute calendar via **Holidays & timetable changes** modal on this page too.
 - `/my-calendar` → redirect to `/calendar`.
 - `/feedback` → [src/pages/Feedback.jsx](src/pages/Feedback.jsx) —
-  feature suggestions (`POST /api/feedback`; login optional). Footer and user
-  menu link here. Logged-in users can also file a generic content report
-  (`POST /api/reports`, `targetKind: other`). Contextual **Report** actions on
-  shared calendar events, course policy, and manual room markings call the same
-  reports API.
+ feature suggestions (`POST /api/feedback`; login optional). Footer and user
+ menu link here. Logged-in users can also file a generic content report
+ (`POST /api/reports`, `targetKind: other`). Contextual **Report** actions on
+ shared calendar events, course policy, and manual room markings call the same
+ reports API.
+- `/account` → [src/pages/Account.jsx](src/pages/Account.jsx) —
+ signed-in account details plus **Delete account** (`DELETE /api/me`,
+ type-`DELETE` confirmation).
+ Linked from the user menu (signed-in only) and the privacy policy. Rendered
+ **outside** `SemesterDataGate` so it works when the catalog API is down.
+- `/privacy` → [src/pages/Privacy.jsx](src/pages/Privacy.jsx) —
+ public privacy policy at `https://classgrid.devclub.in/privacy`.
+ Footer link. No auth, no catalog dependency.
 - `/admin` → web-only admin panel ([src/pages/admin/](src/pages/admin/)) —
   **not linked from public nav**. Requires IITD login + kerberos in
   `ADMIN_KERBERSES` (see [server/src/adminAuth.js](server/src/adminAuth.js)).
@@ -267,7 +275,7 @@ flutter analyze
 flutter test
 flutter run                                              # prod API
 flutter run --dart-define=API_BASE=http://10.0.2.2:4000   # emulator → local server
-flutter build apk
+flutter build apk --release                               # sideload APK
 ```
 
 For local My Calendar against prod Postgres, set in `server/.env`:
@@ -350,6 +358,12 @@ Import via [`scripts/db/`](scripts/db/) (see [README.md](README.md)). Legacy `sr
   `node scripts/db/import_historical_catalog.js` from
   [`data/courses_offered_historical/`](data/courses_offered_historical/) — required
   for historical-only codes to appear in the explorer.
+  **Instructor / student directories are session-gated:** `/api/students/*`,
+  `/api/instructors/*`, and `/api/courses/:code/students` return
+  `401 not_authenticated` without an IITD session and set
+  `Cache-Control: private, no-store`. Web and Flutter show a "Login with IITD"
+  prompt instead of the data. Public reads that stay open:
+  `/api/semesters`, `/api/courses/:code/offerings`, `/api/catalog*`.
 
 ### Timing string format
 
@@ -591,13 +605,13 @@ A small Express app. Files:
     date and HHMM time (public read).
   - `POST /api/rooms/occupied` — mark a room (requires session).
   - `DELETE /api/rooms/occupied/:id` — remove own marking (requires session).
-- [server/src/history.js](server/src/history.js) — **catalog history** (public read; no auth):
-  - `GET /api/semesters` — list semesters with catalog counts.
-  - `GET /api/courses/:courseCode/offerings` — past/current offerings for one course.
-  - `GET /api/instructors/search?q=` — search instructors by name or email.
-  - `GET /api/instructors/:email/offerings` — all courses taught by one instructor email.
-  - `GET /api/students/search?q=` — search students by kerberos or roster name.
-  - `GET /api/students/:kerberos/offerings` — enrolled courses across semesters + profile (`hostel`, branch, entry year).
+- [server/src/history.js](server/src/history.js) — **catalog history** (course/semester reads are public; instructor + student directories need a session):
+ - `GET /api/semesters` — list semesters with catalog counts.
+ - `GET /api/courses/:courseCode/offerings` — past/current offerings for one course.
+ - `GET /api/instructors/search?q=` — search instructors by name or email (**session required**).
+ - `GET /api/instructors/:email/offerings` — all courses taught by one instructor email (**session required**).
+ - `GET /api/students/search?q=` — search students by kerberos or roster name (**session required**).
+ - `GET /api/students/:kerberos/offerings` — enrolled courses across semesters + profile (**session required**).
 - [server/src/coursePolicies.js](server/src/coursePolicies.js) — **course policy** (session + enrollment required):
   - `GET /api/courses/:courseCode/policy` — load policy for active semester (`403 not_enrolled` if caller not registered).
   - `PUT /api/courses/:courseCode/policy` — upsert `{ markingScheme, attendancePolicy, auditWithdrawalPolicy, otherNotes }` with `createdBy`/`updatedBy`.
@@ -626,6 +640,8 @@ A small Express app. Files:
   - `POST /api/me/fcm-token` — `{ token, platform: 'android' }`; upsert `user_fcm_tokens` (kerberos from session when logged in).
   - `DELETE /api/me/fcm-token` — `{ token }` (session required); logout cleanup.
 - [server/src/firebaseAdmin.js](server/src/firebaseAdmin.js) — lazy `firebase-admin` from `FIREBASE_SERVICE_ACCOUNT_PATH`; `sendBroadcast({ title, body, audience })`; prunes stale tokens on multicast failure.
+- [server/src/account.js](server/src/account.js) — **account deletion**:
+ - `DELETE /api/me` — `{ confirm: "DELETE" }`; erases the user's private rows (`user_plans`, `personal_events`, `user_reminders`, `user_course_attendance`, `user_fcm_tokens`, `students`), clears authorship on shared content (`course_events`, `occupied_rooms`, `cancelled_classes`, `course_policies`), anonymizes `app_feedback`, pseudonymizes `content_reports.reporter_kerberos`, and nulls `app_audit_log` actors. Clears the session cookie. Institute-imported data (`student_enrollments`, `course_rosters`) is never touched.
 
 Postgres routers return 503 `{ error: "database_unavailable" }` when
 `DATABASE_URL` is unset.
@@ -992,10 +1008,11 @@ Two server thresholds drive client behaviour ([app_version.dart](app/lib/core/ap
 | Just updated (build > last seen) | **What's New** sheet once |
 | On latest | No prompt (About → **Check for updates** still works) |
 
-**Default release policy:** `./scripts/release-android-apk.sh` bumps **latest** only;
-**minimum** stays until `--bump-minimum` (use for breaking/API-incompatible releases).
-Release notes are authored in repo-root [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog
-format); import via [import_app_version.js](scripts/db/import_app_version.js).
+**Default release policy:** `./scripts/release-android-apk.sh` (one shot: interactive
+bump → build → **upload APK** → Postgres version → API restart). Bumps **latest** only
+unless you answer yes to force-update (or pass `--bump-minimum` with `--no-bump`).
+Release notes go under [CHANGELOG.md](CHANGELOG.md) `[Unreleased]` before running;
+import via [import_app_version.js](scripts/db/import_app_version.js).
 
 **About** ([about_screen.dart](app/lib/screens/about_screen.dart)) — drawer → About:
 **Check for updates**, **Release history** → [changelog_screen.dart](app/lib/screens/changelog_screen.dart).
@@ -1103,22 +1120,22 @@ Workflow (from repo root):
    `--build`; all production APKs must use the same key.
 1. Add a `## [X.Y.Z] - date` section to [CHANGELOG.md](CHANGELOG.md).
 2. Bump `version:` in [app/pubspec.yaml](app/pubspec.yaml) (`X.Y.Z+BUILD`).
-3. `./scripts/release-android-apk.sh --build` — validates CHANGELOG, stages APK,
-   upserts `app_release_config` + `app_release_history` via
-   [import_app_version.js](scripts/db/import_app_version.js), `./deploy.sh --api`,
-   `./deploy.sh --apk`.
+3. `./scripts/release-android-apk.sh` — interactive bump from `[Unreleased]`,
+ `flutter build apk --release`, **upload APK first**, then upsert
+ `app_release_config` + `app_release_history`, then `./deploy.sh --api`.
 
 Flags:
 
 | Flag | Effect |
 |------|--------|
-| `--build` | `flutter build apk --release` first |
-| `--no-deploy` | DB import only; run `./deploy.sh --api && ./deploy.sh --apk` manually |
-| `--apk-only` | Skip `./deploy.sh --api` (API code already on prod); still imports version + deploys APK |
-| `--bump-minimum` | Set `minimum_*` = new release (force-update everyone below) |
+| `--no-bump` | Skip interactive bump; use current pubspec + CHANGELOG |
+| `--no-build` | Skip Flutter build (APK stamp must still match pubspec) |
+| `--no-deploy` | Stage locally only |
+| `--apk-only` | Upload APK + DB import; skip `./deploy.sh --api` |
+| `--bump-minimum` | With `--no-bump`: set `minimum_*` = this release |
 
-By default only **latest** moves; **minimum** is unchanged (optional-update window).
-Requires migration `014` applied on prod before first changelog release.
+Interactive bump asks whether to raise **minimum** (force-update). Requires
+migration `014` on prod before first changelog release.
 [run_on_prod.sh](scripts/db/run_on_prod.sh) syncs only the inputs needed for the target importer by default; pass `--with-data` for full semester seed sync (refresh / `seed_from_files.js`). `./deploy.sh` never runs importers — use `run_on_prod.sh` for Postgres data jobs.
 
 ### Deferred / parity gaps
@@ -1181,9 +1198,9 @@ Requires migration `014` applied on prod before first changelog release.
   on `/api/catalog` only.
 - **Bump ICS semester window:** [core/ics.dart](app/lib/core/ics.dart) and web
   Generator constants together.
-- **Ship Android release / changelog:** edit [CHANGELOG.md](CHANGELOG.md) → bump
-  [app/pubspec.yaml](app/pubspec.yaml) → `./scripts/release-android-apk.sh --build`
-  (add `--bump-minimum` when the release must be mandatory). Server:
+- **Ship Android release / changelog:** put notes under [CHANGELOG.md](CHANGELOG.md)
+ `[Unreleased]` → `./scripts/release-android-apk.sh` (answer force-update when
+ asked; or `--no-bump --bump-minimum` for a re-ship). Server:
   [appVersion.js](server/src/appVersion.js), [semesterData.js](server/src/semesterData.js)
   `getAppReleaseConfig` / `listAppReleaseHistory`; migration `014`. Mobile:
   [version_gate.dart](app/lib/widgets/version_gate.dart),
@@ -1433,11 +1450,10 @@ Admin-specific detail: [Admin panel UI](#admin-panel-ui-agents). Design referenc
   `sudo bash -c 'set -a && source /etc/classgrid/db.env && set +a && /opt/classgrid-db/migrate.sh'`
   on the VM (azureuser cannot read `/etc/classgrid/db.env` without sudo).
   `./deploy.sh --api` does **not** run migrations or restart Postgres.
-- **Android APK release:** [CHANGELOG.md](CHANGELOG.md) → pubspec bump →
-  `./scripts/release-android-apk.sh --build`. Use `--bump-minimum` for mandatory
-  releases; `--apk-only` when API is already deployed. `./deploy.sh --api` rsyncs
-  server code only (no semester seed scripts). `./deploy.sh --apk` alone uploads a
-  staged APK without DB/changelog update.
+- **Android APK release:** notes under `[Unreleased]` →
+  `./scripts/release-android-apk.sh` (upload APK before DB version update).
+  `--apk-only` skips API restart; `./deploy.sh --apk` alone uploads a staged APK
+  without DB/changelog update.
 - **Course policy 500 after deploy:** if `/api/courses/:code/policy` throws
   `resolveSemesterCode is not a function`, ensure
   [semesterData.js](server/src/semesterData.js) exports `resolveSemesterCode`

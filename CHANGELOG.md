@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-21
+### Added
+- **Editable lecture timing & venue** — edit lecture sessions (day, time, venue override) on any course in Plan, including Slot X and lecture-only courses, with a **Reset** option for official timings
+- **Separate attendance requirements** — set different required attendance percentages for lectures, tutorials, and labs per course
+- **Course search filters** — filter courses by **slot** and **credits** in addition to department
+- **Non-graded CGPA options** — added `S` and `NGU` grade selections excluded from SGPA/CGPA calculations
+
+### Fixed
+- **Notification permission loop** — Android notification and exact-alarm permissions are now requested once on first launch (or when enabling post-class attendance prompts) instead of every app open
+
+## [1.3.0] - 2026-11-04
+### Added
+- **Account deletion** — new Account screen (drawer → Account) deletes your plan, calendar events, attendance, reminders and push tokens. Shared content you posted stays for other students without your name on it
+- **Privacy policy** — in-app link plus a public page
+
+### Changed
+- **Student and roster search now requires IITD login** — student records are no longer visible to anonymous visitors
+
+## [1.2.7] - 2026-07-27
+### Added
+- **Cancel class** — on Calendar, mark a planned class as cancelled (shared for everyone); cancelled sessions show in red with “(cancelled)” and who marked them; any signed-in student can **Undo cancel**
+
+## [1.2.6] - 2026-07-26
+### Added
+- **Auto refresh course catalog** — the app now automatically refreshes the course catalog to keep class data up to date
+
+## [1.2.5] - 2026-07-26
+
+### Fixed
+- **Plan / Calendar venues** — lecture halls now refresh from the live catalog when allotment data updates (no longer need to remove and re-add a course)
+- **Venue sync accuracy** — tutorial slots like `HUL231(T4)` are no longer treated as lecture halls; Textile (`TX`) and Workshop (`WS`) rooms are recognized in the allotment chart
+
 ## [1.2.4] - 2026-07-22
 
 ### Added

@@ -29,57 +29,235 @@ LOCAL_PDF_PATH = os.path.join(SCRIPT_DIR, '../data/Room_Allotment_Chart.pdf')
 SOURCE_PDF_NAME = os.path.basename(PDF_URL)
 SOURCE_SEMESTER = os.environ.get('ROOM_ALLOTMENT_SOURCE_SEMESTER', '2601')
 
-COURSE_REGEX = r"\b([A-Z]{3}\d{3,4}[A-Z]?)\b"
+# Lecture/section codes. Tutorial markers like HUL231(T4) / MTL1001(T) are stripped
+# before matching (including slash-groups: MTL106/MTL2006A(T4)).
+COURSE_REGEX = re.compile(r"\b([A-Z]{3}\d{3,4}[A-Z]?)\b")
+# Slash-linked group ending in (T…) — e.g. MTL106/MTL2006A(T4), CLL261(T1).
+TUTORIAL_GROUP_RE = re.compile(
+    r"\b(?:[A-Z]{3}\d{3,4}[A-Z]?/)*[A-Z]{3}\d{3,4}[A-Z]?\(T\d*\)",
+    re.I,
+)
+# Capacity often prefixes Thursday: "(162) THU …"
+DAY_START_RE = re.compile(r"^(?:\(\d+\)\s*)?(MON|TUE|WED|THU|FRI)\b", re.I)
+# Non-capturing groups only — callers wrap these in one outer capture.
 VENUE_PATTERNS = [
-    r"LH\s?\d{3}(\.\d+)?",
+    r"LH\s?\d{3}(?:\.\d+)?",
     r"[IV]{1,3}\s?LT\s?\d",
     r"[IV]{1,3}\s?\d{3}",
     r"IIA\s?\d{3}",
+    # Department / workshop rooms (Textile TX, Workshop WS, …)
+    r"TX\s?\d{3}",
+    r"WS\s?\d{3}",
     r"\bDH\b",
 ]
-VENUE_REGEX = r"(" + "|".join(VENUE_PATTERNS) + r")"
+VENUE_REGEX = re.compile(r"(" + "|".join(VENUE_PATTERNS) + r")", re.I)
+# Prefixes normalized as "XX NNN" (space after letters).
+VENUE_SPACE_PREFIXES = ("LH", "TX", "WS", "IIA")
 
 
 def normalize_venue(v):
     if not v:
         return None
     s = " ".join(v.split())
-    lh = re.match(r"^LH\s*(.+)$", s, re.I)
-    if lh:
-        return f"LH {lh.group(1).strip()}"
+    for prefix in VENUE_SPACE_PREFIXES:
+        m = re.match(rf"^({prefix})\s*(.+)$", s, re.I)
+        if m:
+            return f"{m.group(1).upper()} {m.group(2).strip()}"
+    # Roman-numeral block rooms: "II336" → "II 336", "III LT1" → "III LT 1"
+    m = re.match(r"^([IV]{1,3})\s*(LT\s*)?(\d+)$", s, re.I)
+    if m:
+        block = m.group(1).upper()
+        if m.group(2):
+            return f"{block} LT {m.group(3)}"
+        return f"{block} {m.group(3)}"
     return s
 
 
+def normalize_cell(text):
+    """
+    Repair PDF extraction wraps before tutorial stripping.
+
+    Examples:
+      MTL106/MTL200 6A(T4)           → MTL106/MTL2006A(T4)
+      MTL106/MTL200 MCL104/6A(T4)    → MTL106/MTL2006A(T4) MCL104/
+      MTL106/MTL200ELL1205(T3) 6A(T4)→ MTL106/MTL2006A(T4) ELL1205(T3)
+    """
+    # Accidentally glued full courses: MTL200ELL1205 → MTL200 ELL1205
+    text = re.sub(r"([A-Z]{3}\d{2,4})([A-Z]{3}\d{3,4})", r"\1 \2", text)
+    # False join of a short section fragment onto the wrong code: MCL104/6A(T4)
+    text = re.sub(
+        r"([A-Z]{3}\d{3,4})/(\d{1,2}[A-Z]\(T\d*\))",
+        r"\1/ \2",
+        text,
+    )
+    # False join onto slash-alias: /MTL5056A(T1) → /MTL505 6A(T1)
+    # (only when a CODE/BASE pair earlier still needs the fragment)
+    text = re.sub(
+        r"(?<![A-Z0-9])(/[A-Z]{3}\d{3})(\d[A-Z]\(T\d*\))",
+        r"\1 \2",
+        text,
+    )
+
+    orphan_re = re.compile(r"(?<![A-Z0-9])(\d{1,2}[A-Z])(\(T\d*\))")
+    # Prefer RHS of CODE/BASE pairs (MTL106/MTL200) over bare /MTL505 aliases.
+    pair_incomplete_re = re.compile(
+        r"[A-Z]{3}\d{3,4}[A-Z]?/([A-Z]{3}\d{2,4})(?![0-9A-Z])"
+    )
+    bare_incomplete_re = re.compile(r"/([A-Z]{3}\d{2,4})(?![0-9A-Z])")
+
+    for _ in range(12):
+        m = orphan_re.search(text)
+        if not m:
+            break
+        frag, tut = m.group(1), m.group(2)
+        before, after = text[: m.start()], text[m.end() :]
+        cands = list(pair_incomplete_re.finditer(before)) or list(
+            bare_incomplete_re.finditer(before)
+        )
+        if not cands:
+            text = before + " " + after
+            continue
+        c = cands[-1]
+        base = c.group(1)
+        # pair_incomplete_re captures BASE only; bare captures after slash.
+        # Locate the '/' before BASE for rewriting.
+        base_start = c.start(1)
+        mid = before[c.end(1) :]
+        text = before[: base_start] + base + frag + tut + mid + after
+    return text
+
+
+def strip_tutorial_groups(text):
+    """Remove tutorial codes and slash-groups that end in (T…)."""
+    return TUTORIAL_GROUP_RE.sub(" ", normalize_cell(text))
+
+
+def lecture_courses_on_line(line):
+    """Course codes on a schedule cell, excluding tutorial markers / groups."""
+    cleaned = strip_tutorial_groups(line)
+    courses = []
+    for m in COURSE_REGEX.finditer(cleaned):
+        code = m.group(1)
+        if VENUE_REGEX.fullmatch(code):
+            continue
+        courses.append(code)
+    return courses
+
+
+def _is_room_header_line(line):
+    return line.startswith("Room") and ("8-9" in line or "Day" in line)
+
+
+def _iter_room_day_cells(lines):
+    """
+    Yield (venue, day_cell_text) for each day row in the PDF.
+
+    Rejoins wrapped fragments ('MTL106/MTL200' + '6A(T4)' → one cell).
+    Room charts list MON/TUE before the venue (on WED); those rows are
+    buffered until the venue label appears, then attributed to that room.
+    """
+    glued_re = re.compile(
+        r"^(" + "|".join(VENUE_PATTERNS) + r")\s*(MON|TUE|WED|THU|FRI)\b(.*)$",
+        re.I,
+    )
+
+    current_venue = None
+    pending_cells = []  # day cells before venue is known in this room
+    cell = None
+
+    def flush_cell():
+        nonlocal cell
+        if cell is not None and cell.strip():
+            pending_cells.append(cell)
+        cell = None
+
+    def emit_pending():
+        nonlocal pending_cells
+        if not current_venue:
+            pending_cells = []
+            return
+        for text in pending_cells:
+            yield current_venue, text
+        pending_cells = []
+
+    def reset_room():
+        nonlocal current_venue, pending_cells, cell
+        flush_cell()
+        # Drop orphans if a room block ended without a venue label.
+        pending_cells = []
+        cell = None
+        current_venue = None
+
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            if cell is not None:
+                cell += " "
+            continue
+
+        if _is_room_header_line(line):
+            flush_cell()
+            yield from emit_pending()
+            reset_room()
+            continue
+
+        glued = glued_re.match(line)
+        if glued:
+            flush_cell()
+            current_venue = normalize_venue(glued.group(1))
+            cell = f"{glued.group(2)} {glued.group(3).strip()}"
+            flush_cell()
+            yield from emit_pending()
+            continue
+
+        if DAY_START_RE.match(line):
+            flush_cell()
+            cell = line
+            continue
+
+        venue_match = VENUE_REGEX.search(line)
+        if venue_match and not DAY_START_RE.match(line):
+            rest = (line[: venue_match.start()] + " " + line[venue_match.end():]).strip()
+            current_venue = normalize_venue(venue_match.group(0))
+            if cell is not None and rest:
+                cell += " " + rest
+            elif cell is None and rest and DAY_START_RE.match(rest):
+                cell = rest
+            flush_cell()
+            yield from emit_pending()
+            continue
+
+        # Wrapped continuation — keep a space; normalize_cell() reattaches
+        # short fragments like 6A(T4) onto the correct CODE/BASE pair.
+        if cell is not None:
+            cell += " " + line
+        else:
+            cell = line
+
+    flush_cell()
+    yield from emit_pending()
+
+
 def parse_pdf(pdf_path):
+    """
+    Map course → lecture venues.
+
+    Day-row wraps are rejoined, then tutorial codes / slash-groups ending in
+    (T…) are stripped so MTL106 is not attributed to MTL2006A(T4) rooms.
+    Remaining codes on the cell are treated as lecture allotments.
+    """
     pdf_courses = defaultdict(set)
-    with open(pdf_path, 'rb') as f:
+
+    with open(pdf_path, "rb") as f:
         reader = PdfReader(f)
         for page in reader.pages:
             text = page.extract_text()
             if not text:
                 continue
-            current_venue = None
-            buffer_courses = []
-            for line in text.split('\n'):
-                if line.startswith("Room") and ("8-9" in line or "Day" in line):
-                    current_venue = None
-                    buffer_courses = []
-                    continue
-                venue_match = re.search(VENUE_REGEX, line)
-                line_courses = re.findall(COURSE_REGEX, line)
-                valid_courses = [c for c in line_courses if not re.fullmatch(VENUE_REGEX, c)]
-                if venue_match:
-                    current_venue = normalize_venue(venue_match.group(0))
-                    for bc in buffer_courses:
-                        pdf_courses[bc].add(current_venue)
-                    buffer_courses = []
-                    for c in valid_courses:
-                        pdf_courses[c].add(current_venue)
-                elif current_venue:
-                    for c in valid_courses:
-                        pdf_courses[c].add(current_venue)
-                else:
-                    buffer_courses.extend(valid_courses)
+            for venue, cell in _iter_room_day_cells(text.split("\n")):
+                for c in lecture_courses_on_line(cell):
+                    pdf_courses[c].add(venue)
+
     return {k: sorted(v) for k, v in pdf_courses.items()}
 
 

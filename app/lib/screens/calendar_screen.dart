@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../api/api_client.dart';
 import '../api/calendar_events_api.dart';
+import '../api/cancelled_classes_api.dart';
 import '../api/personal_events_api.dart';
 import '../api/planner_api.dart';
 import '../core/calendar_events.dart';
@@ -11,6 +12,7 @@ import '../core/planner_classes.dart';
 import '../core/semester_schedule.dart';
 import '../models/academic_day.dart';
 import '../models/calendar_event.dart';
+import '../models/cancelled_class.dart';
 import '../models/plan.dart';
 import '../state/auth_provider.dart';
 import '../state/catalog_provider.dart';
@@ -46,9 +48,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
   double _periodSwipeDx = 0;
   List<CalendarEvent> _shared = [];
   List<CalendarEvent> _personal = [];
+  List<CancelledClass> _cancellations = [];
   List<String> _enrolledCodes = [];
   bool _loading = false;
-  bool _showClasses = false;
+  bool _showClasses = true;
+  bool _showCancelledClasses = true;
   String? _error;
   bool _enrolledFetchFailed = false;
   bool _initialized = false;
@@ -59,6 +63,35 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final now = DateTime.now();
     _month = DateTime(now.year, now.month, 1);
     _weekAnchor = DateTime(now.year, now.month, now.day);
+  }
+
+  Future<void> _persistDisplayPrefs() async {
+    await context.read<LocalStore>().saveCalendarDisplayPrefs(
+          showClasses: _showClasses,
+          showCancelledClasses: _showCancelledClasses,
+        );
+  }
+
+  Map<String, List<PlannerClass>> _visibleClassesByDate(
+    Map<String, List<PlannerClass>> classesByDate,
+    Map<String, CancelledClass> cancellationsByKey,
+  ) {
+    if (_showCancelledClasses) return classesByDate;
+    final map = <String, List<PlannerClass>>{};
+    for (final entry in classesByDate.entries) {
+      final filtered = entry.value.where((c) {
+        final key = cancellationMatchKey(
+          date: entry.key,
+          courseCode: c.courseCode,
+          kind: c.kind,
+          start: c.start,
+          end: c.end,
+        );
+        return !cancellationsByKey.containsKey(key);
+      }).toList();
+      if (filtered.isNotEmpty) map[entry.key] = filtered;
+    }
+    return map;
   }
 
   DateTime _startOfWeek(DateTime date) {
@@ -87,6 +120,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
     super.didChangeDependencies();
     if (!_initialized) {
       _initialized = true;
+      final prefs = context.read<LocalStore>().loadCalendarDisplayPrefs();
+      _showClasses = prefs.showClasses;
+      _showCancelledClasses = prefs.showCancelledClasses;
       _reload();
     }
   }
@@ -117,6 +153,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final planner = context.read<PlannerStore>();
     final apiClient = context.read<ApiClient>();
     final sharedApi = context.read<CalendarEventsApi>();
+    final cancelledApi = context.read<CancelledClassesApi>();
     final personalApi = context.read<PersonalEventsApi>();
     final localStore = context.read<LocalStore>();
 
@@ -139,8 +176,18 @@ class _CalendarScreenState extends State<CalendarScreen> {
       // from the session. Skip only for guests with no planner courses (avoids
       // an unfiltered / full-catalog fetch).
       List<CalendarEvent> shared = [];
+      List<CancelledClass> cancellations = [];
       if (filterCodes.isNotEmpty || auth.isLoggedIn) {
-        shared = await sharedApi.fetchEvents(from: from, to: to, courses: filterCodes);
+        final results = await Future.wait([
+          sharedApi.fetchEvents(from: from, to: to, courses: filterCodes),
+          cancelledApi.fetchCancelledClasses(
+            from: from,
+            to: to,
+            courses: filterCodes,
+          ),
+        ]);
+        shared = results[0] as List<CalendarEvent>;
+        cancellations = results[1] as List<CancelledClass>;
       }
 
       // Personal events: API when logged in, local store for guests.
@@ -155,6 +202,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
       setState(() {
         _shared = shared;
         _personal = personal;
+        _cancellations = cancellations;
         _loading = false;
       });
     } catch (e) {
@@ -165,6 +213,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
       });
     }
   }
+
+  Map<String, CancelledClass> _cancellationsByKey() =>
+      indexCancellations(_cancellations);
 
   void _changeMonth(int delta) {
     if (delta == 0) return;
@@ -263,12 +314,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final catalog = context.read<CatalogProvider>();
     // Same catalog hall enrichment as the week grid — day sheet used raw plan
     // courses before, so venues were often missing for stale saved plans.
-    final classes = getClassesForDate(
-      day,
-      catalog.enrichSelectedCourses(planner.selectedCourses),
-      planner.timetableData,
-    );
+    // Respect Configure → Show classes (cancelled still listed so undo works).
+    final classes = _showClasses
+        ? getClassesForDate(
+            day,
+            catalog.enrichSelectedCourses(planner.selectedCourses),
+            planner.timetableData,
+          )
+        : const <PlannerClass>[];
     final academic = getAcademicDay(day);
+    final cancellations = Map<String, CancelledClass>.from(_cancellationsByKey());
 
     final isQuiet = events.isEmpty && classes.isEmpty && !academic.hasClasses;
     final sheetTitle = isQuiet
@@ -292,6 +347,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
           academic: academic,
           events: events,
           classes: classes,
+          initialCancellations: cancellations,
         ),
         primaryAction: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -325,6 +381,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ),
       ),
     );
+    // Refresh so cancel/uncancel from the sheet is reflected on the grid.
+    if (mounted) await _reload(showProgress: false);
     if (action == null || !mounted) return;
 
     switch (action) {
@@ -413,16 +471,18 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final planner = context.watch<PlannerStore>();
     final catalog = context.watch<CatalogProvider>();
     final byDate = _eventsByDate();
+    final cancellationsByKey = _cancellationsByKey();
     final days = _visibleDays();
     final weekDates = _weekDates();
-    final includePlannerClasses =
-        _viewMode == _CalendarViewMode.week || _showClasses;
+    final includePlannerClasses = _showClasses;
     final planCourses = includePlannerClasses
         ? catalog.enrichSelectedCourses(planner.selectedCourses)
         : const <SelectedCourse>[];
     final classesByDate = includePlannerClasses
         ? buildClassesByDate(days, planCourses, planner.timetableData)
         : const <String, List<PlannerClass>>{};
+    final visibleClassesByDate =
+        _visibleClassesByDate(classesByDate, cancellationsByKey);
     final periodKey = _viewMode == _CalendarViewMode.week
         ? '${weekDates.first.year}-${weekDates.first.month}-${weekDates.first.day}'
         : '${_month.year}-${_month.month}';
@@ -493,6 +553,51 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
+                PopupMenuButton<String>(
+                  tooltip: 'Configure',
+                  onSelected: (value) {
+                    setState(() {
+                      if (value == 'classes') {
+                        _showClasses = !_showClasses;
+                      } else if (value == 'cancelled') {
+                        _showCancelledClasses = !_showCancelledClasses;
+                      }
+                    });
+                    _persistDisplayPrefs();
+                  },
+                  itemBuilder: (context) => [
+                    CheckedPopupMenuItem<String>(
+                      value: 'classes',
+                      checked: _showClasses,
+                      child: Text('Show classes', style: AppText.sans(size: T.fs14)),
+                    ),
+                    CheckedPopupMenuItem<String>(
+                      value: 'cancelled',
+                      checked: _showCancelledClasses,
+                      child: Text(
+                        'Show cancelled classes',
+                        style: AppText.sans(size: T.fs14),
+                      ),
+                    ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Configure',
+                          style: AppText.sans(
+                            size: T.fs14,
+                            color: T.ink2,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                        Icon(Icons.arrow_drop_down, size: 20, color: T.ink3),
+                      ],
+                    ),
+                  ),
+                ),
                 TextButton(
                   onPressed: _goToday,
                   child: const Text('Today'),
@@ -524,21 +629,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
               ),
             ),
           ),
-          if (_viewMode == _CalendarViewMode.month)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                value: _showClasses,
-                onChanged: (v) => setState(() => _showClasses = v),
-                title: Text('Show classes', style: AppText.sans(size: T.fs14)),
-                subtitle: Text(
-                  'Overlay your planned classes',
-                  style: AppText.sans(size: T.fs12, color: T.ink3),
-                ),
-              ),
-            ),
           if (includePlannerClasses && planner.selectedCourses.isEmpty)
             StatusBanner(
               kind: 'warn',
@@ -561,10 +651,20 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ),
           if (_loading) const LinearProgressIndicator(minHeight: 2),
           if (_viewMode == _CalendarViewMode.month)
-            _animatedMonth(byDate, classesByDate, periodKey)
+            _animatedMonth(
+              byDate,
+              visibleClassesByDate,
+              cancellationsByKey,
+              periodKey,
+            )
           else ...[
             const SizedBox(height: 12),
-            _animatedWeek(byDate, classesByDate, periodKey),
+            _animatedWeek(
+              byDate,
+              visibleClassesByDate,
+              cancellationsByKey,
+              periodKey,
+            ),
           ],
           const SizedBox(height: 24),
         ],
@@ -601,6 +701,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   Widget _animatedMonth(
     Map<String, List<CalendarEvent>> byDate,
     Map<String, List<PlannerClass>> classesByDate,
+    Map<String, CancelledClass> cancellationsByKey,
     String monthKey,
   ) {
     final days = _gridDays();
@@ -643,7 +744,13 @@ class _CalendarScreenState extends State<CalendarScreen> {
             },
             child: KeyedSubtree(
               key: ValueKey(monthKey),
-              child: _monthGrid(days, _month, byDate, classesByDate),
+              child: _monthGrid(
+                days,
+                _month,
+                byDate,
+                classesByDate,
+                cancellationsByKey,
+              ),
             ),
           ),
         ),
@@ -654,6 +761,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   Widget _animatedWeek(
     Map<String, List<CalendarEvent>> byDate,
     Map<String, List<PlannerClass>> classesByDate,
+    Map<String, CancelledClass> cancellationsByKey,
     String weekKey,
   ) {
     return GestureDetector(
@@ -696,6 +804,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
             weekDates: _weekDates(),
             classesByDate: classesByDate,
             eventsByDate: byDate,
+            cancellationsByKey: cancellationsByKey,
             onDayTap: _onDayTap,
             onEventTap: (event, day) => _openForm(EventDraft.fromEvent(event)),
           ),
@@ -709,6 +818,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     DateTime visibleMonth,
     Map<String, List<CalendarEvent>> byDate,
     Map<String, List<PlannerClass>> classesByDate,
+    Map<String, CancelledClass> cancellationsByKey,
   ) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -737,6 +847,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
             academic: academic,
             events: events,
             classes: classes,
+            cancellationsByKey: cancellationsByKey,
             onTap: () => _onDayTap(day),
             onEventTap: (e) => _openForm(EventDraft.fromEvent(e)),
           );
@@ -753,6 +864,7 @@ class _DayCell extends StatelessWidget {
     required this.academic,
     required this.events,
     required this.classes,
+    required this.cancellationsByKey,
     required this.onTap,
     required this.onEventTap,
   });
@@ -762,6 +874,7 @@ class _DayCell extends StatelessWidget {
   final AcademicDay academic;
   final List<CalendarEvent> events;
   final List<PlannerClass> classes;
+  final Map<String, CancelledClass> cancellationsByKey;
   final VoidCallback onTap;
   final void Function(CalendarEvent) onEventTap;
 
@@ -831,8 +944,7 @@ class _DayCell extends StatelessWidget {
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
                   if (_academicChip() case final tag?) tag,
-                  for (final c in classes.take(2))
-                    _chip('${c.kindLabel} ${c.courseCode}', T.lectureTint, T.lectureInk, null),
+                  for (final c in classes.take(2)) _classChip(c),
                   for (final e in events.take(3))
                     _chip(
                       e.isPersonal ? e.title : '${e.courseCode}: ${e.title}',
@@ -848,6 +960,23 @@ class _DayCell extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _classChip(PlannerClass c) {
+    final key = cancellationMatchKey(
+      date: formatDateKey(day),
+      courseCode: c.courseCode,
+      kind: c.kind,
+      start: c.start,
+      end: c.end,
+    );
+    final cancelled = cancellationsByKey.containsKey(key);
+    return _chip(
+      cancelled ? '${c.courseCode} (cancelled)' : '${c.kindLabel} ${c.courseCode}',
+      cancelled ? T.dangerTint : T.lectureTint,
+      cancelled ? T.danger : T.lectureInk,
+      null,
     );
   }
 
@@ -888,18 +1017,34 @@ class _DayDialogAdd extends _DayDialogResult {
 }
 
 /// Day tap sheet body: lists classes and events on that date; tap an event to edit.
-class _DayEventsSheetBody extends StatelessWidget {
+class _DayEventsSheetBody extends StatefulWidget {
   const _DayEventsSheetBody({
     required this.day,
     required this.academic,
     required this.events,
     required this.classes,
+    required this.initialCancellations,
   });
 
   final DateTime day;
   final AcademicDay academic;
   final List<CalendarEvent> events;
   final List<PlannerClass> classes;
+  final Map<String, CancelledClass> initialCancellations;
+
+  @override
+  State<_DayEventsSheetBody> createState() => _DayEventsSheetBodyState();
+}
+
+class _DayEventsSheetBodyState extends State<_DayEventsSheetBody> {
+  late Map<String, CancelledClass> _cancellations;
+  String? _busyClassId;
+
+  @override
+  void initState() {
+    super.initState();
+    _cancellations = Map<String, CancelledClass>.from(widget.initialCancellations);
+  }
 
   static ({String title, String subtitle, IconData icon, Color iconColor})? _academicEntry(
     AcademicDay info,
@@ -970,11 +1115,72 @@ class _DayEventsSheetBody extends StatelessWidget {
     return '${fmt(c.start)} – ${fmt(c.end)}';
   }
 
+  Future<void> _toggleCancel(PlannerClass c) async {
+    final auth = context.read<AuthProvider>();
+    if (!auth.isLoggedIn) {
+      final opened = await auth.startBrowserLogin();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            opened
+                ? 'Sign in with IITD to cancel a class, then return here.'
+                : 'Could not open the browser.',
+          ),
+        ),
+      );
+      return;
+    }
+    final dateKey = formatDateKey(widget.day);
+    final matchKey = cancellationMatchKey(
+      date: dateKey,
+      courseCode: c.courseCode,
+      kind: c.kind,
+      start: c.start,
+      end: c.end,
+    );
+    final existing = _cancellations[matchKey];
+    setState(() => _busyClassId = c.id);
+    try {
+      final api = context.read<CancelledClassesApi>();
+      if (existing != null) {
+        await api.removeCancelledClass(existing.id);
+        if (!mounted) return;
+        setState(() => _cancellations.remove(matchKey));
+      } else {
+        final created = await api.createCancelledClass({
+          'courseCode': c.courseCode,
+          'date': dateKey,
+          'kind': c.kind,
+          'start': c.start,
+          'end': c.end,
+        });
+        if (!mounted) return;
+        setState(() => _cancellations[matchKey] = created);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is ApiException ? e.message : 'Could not update class cancellation',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyClassId = null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final reminderStore = context.watch<ReminderStore>();
     final leadMinutes = reminderStore.minutesBefore;
     final items = <Widget>[];
+    final day = widget.day;
+    final academic = widget.academic;
+    final classes = widget.classes;
+    final events = widget.events;
 
     if (showAcademicInDayDialog(academic)) {
       final entry = _academicEntry(academic);
@@ -1008,26 +1214,71 @@ class _DayEventsSheetBody extends StatelessWidget {
       for (final c in classes) {
         final dateKey = formatDateKey(day);
         final rKey = classReminderKey(dateKey, c);
+        final matchKey = cancellationMatchKey(
+          date: dateKey,
+          courseCode: c.courseCode,
+          kind: c.kind,
+          start: c.start,
+          end: c.end,
+        );
+        final cancellation = _cancellations[matchKey];
+        final cancelled = cancellation != null;
+        final cancelledBy =
+            cancelled ? formatEventActor(cancellation.createdBy) : null;
+        final busy = _busyClassId == c.id;
         items.add(
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.schedule_outlined, color: T.lectureInk, size: 22),
+            leading: Icon(
+              cancelled ? Icons.event_busy_outlined : Icons.schedule_outlined,
+              color: cancelled ? T.danger : T.lectureInk,
+              size: 22,
+            ),
             title: Text(
-              c.courseCode,
-              style: AppText.mono(weight: FontWeight.w600, size: T.fs14),
+              cancelled ? '${c.courseCode} (cancelled)' : c.courseCode,
+              style: AppText.mono(
+                weight: FontWeight.w600,
+                size: T.fs14,
+                color: cancelled ? T.danger : null,
+              ),
             ),
             subtitle: Text(
               [
                 _classKindLabel(c.kind),
                 _classTimeRange(c),
                 if (c.location.trim().isNotEmpty) c.location.trim(),
+                if (cancelledBy != null) 'Cancelled by ${cancelledBy.who}',
+                if (cancelled) 'Any signed-in student can undo',
               ].join(' · '),
-              style: AppText.sans(size: T.fs12, color: T.ink3),
+              style: AppText.sans(
+                size: T.fs12,
+                color: cancelled ? T.danger : T.ink3,
+              ),
             ),
-            trailing: ReminderToggle(
-              reminderKey: rKey,
-              canEnable: canRemindClass(c, day, leadMinutes),
-              onToggle: () => context.read<ReminderStore>().toggleClass(c, day),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(
+                  onPressed: busy ? null : () => _toggleCancel(c),
+                  child: Text(
+                    busy
+                        ? '…'
+                        : cancelled
+                            ? 'Undo cancel'
+                            : 'Cancel class',
+                    style: AppText.sans(
+                      size: T.fs12,
+                      color: cancelled ? T.ink3 : T.danger,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                ReminderToggle(
+                  reminderKey: rKey,
+                  canEnable: canRemindClass(c, day, leadMinutes),
+                  onToggle: () => context.read<ReminderStore>().toggleClass(c, day),
+                ),
+              ],
             ),
           ),
         );

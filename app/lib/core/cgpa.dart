@@ -1,8 +1,8 @@
-/// CGPA / SGPA helpers (IIT 10-point grade scale + W/A/F).
+/// CGPA / SGPA helpers (IIT 10-point grade scale + S/NGU/W/A/F).
 const double kMinNumericGrade = 4;
 const double kMaxNumericGrade = 10;
 
-/// Numeric grades 10 down to 4, then special codes W/A/F.
+/// Numeric grades 10 down to 4, then non-graded / special codes.
 const List<String> kCgpaGradeOptions = [
   '10',
   '9',
@@ -11,6 +11,8 @@ const List<String> kCgpaGradeOptions = [
   '6',
   '5',
   '4',
+  'S',
+  'NGU',
   'W',
   'A',
   'F',
@@ -117,6 +119,10 @@ String gradeSelectionLabel(String? selection) {
 
 String? gradeSelectionHint(String? selection) {
   switch (selection) {
+    case 'S':
+      return 'Satisfactory (NGU) — not counted';
+    case 'NGU':
+      return 'Non-graded unit — not counted';
     case 'W':
       return 'Withdraw — not counted';
     case 'A':
@@ -131,13 +137,13 @@ String? gradeSelectionHint(String? selection) {
 bool countsTowardSgpa(String? selection) {
   final g = normalizeGradeSelection(selection);
   if (g == null) return false;
-  return g != 'W' && g != 'A';
+  return g != 'W' && g != 'A' && g != 'S' && g != 'NGU';
 }
 
 bool countsTowardCgpa(String? selection) {
   final g = normalizeGradeSelection(selection);
   if (g == null) return false;
-  return g != 'W' && g != 'A' && g != 'F';
+  return g != 'W' && g != 'A' && g != 'F' && g != 'S' && g != 'NGU';
 }
 
 double gradePointsForSgpa(String selection) {

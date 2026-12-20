@@ -7,6 +7,7 @@ import {
     sortOfferingsBySemesterDesc,
 } from '../utils/historyApi';
 import { isStudentKerberos } from '../utils/kerberosMeta';
+import { useAuth } from '../auth/AuthContext';
 import './StudentDetail.css';
 
 function formatHostel(hostel) {
@@ -30,10 +31,12 @@ function titleWithEmphasis(name) {
 
 export default function StudentDetail() {
     const { kerberos: kerberosParam } = useParams();
+    const { user, loading: authLoading, login } = useAuth();
     const kerberos = decodeURIComponent(kerberosParam || '').trim().toLowerCase();
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [needsLogin, setNeedsLogin] = useState(false);
 
     useEffect(() => {
         if (!kerberos || !isStudentKerberos(kerberos)) {
@@ -41,19 +44,30 @@ export default function StudentDetail() {
             setLoading(false);
             return undefined;
         }
+        if (!user) {
+            setLoading(false);
+            setNeedsLogin(true);
+            setData(null);
+            return undefined;
+        }
         setLoading(true);
         setError(null);
+        setNeedsLogin(false);
         fetchStudentOfferings(kerberos)
             .then((payload) => {
                 setData(payload);
                 setLoading(false);
             })
-            .catch(() => {
-                setError('Could not load courses for this student.');
+            .catch((e) => {
+                if (e && e.message === 'not_authenticated') {
+                    setNeedsLogin(true);
+                } else {
+                    setError('Could not load courses for this student.');
+                }
                 setLoading(false);
             });
         return undefined;
-    }, [kerberos]);
+    }, [kerberos, user]);
 
     const sortedOfferings = useMemo(
         () => sortOfferingsBySemesterDesc(data?.offerings || []),
@@ -75,6 +89,27 @@ export default function StudentDetail() {
         return (
             <div className="sd page">
                 <div className="empty panel"><strong>Loading courses…</strong></div>
+            </div>
+        );
+    }
+
+    if (needsLogin) {
+        return (
+            <div className="sd page">
+                <div className="empty panel">
+                    <strong>Sign in to view student records</strong>
+                    <p className="muted">
+                        Course history for a student is only available to signed-in IITD users.
+                    </p>
+                    <button
+                        type="button"
+                        className="btn btn--sm btn--primary"
+                        onClick={login}
+                        disabled={authLoading}
+                    >
+                        Login with IITD
+                    </button>
+                </div>
             </div>
         );
     }

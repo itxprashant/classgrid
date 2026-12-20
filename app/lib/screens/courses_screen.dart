@@ -33,8 +33,15 @@ class _CoursesScreenState extends State<CoursesScreen> {
   Timer? _debounce;
   String _query = '';
   String? _dept;
+  String? _slot;
+  double? _credits;
   int _limit = _pageSize;
   int _filteredTotal = 0;
+
+  bool get _hasFilters => _dept != null || _slot != null || _credits != null;
+
+  String _formatCredits(double v) =>
+      v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 
   @override
   void initState() {
@@ -76,6 +83,8 @@ class _CoursesScreenState extends State<CoursesScreen> {
     final q = _query.toLowerCase().trim();
     return all.where((c) {
       if (_dept != null && c.department != _dept) return false;
+      if (_slot != null && (c.slot.name ?? '').trim() != _slot) return false;
+      if (_credits != null && c.totalCredits != _credits) return false;
       if (q.isEmpty) return true;
       return c.courseCode.toLowerCase().contains(q) ||
           c.courseName.toLowerCase().contains(q) ||
@@ -83,77 +92,138 @@ class _CoursesScreenState extends State<CoursesScreen> {
     }).toList();
   }
 
-  Future<void> _openDepartmentFilter(List<String> depts) async {
-    final result = await SheetScaffold.show<String>(
-      context: context,
-      initialChildSize: 0.55,
-      child: SheetScaffold(
-        title: 'Department',
-        subtitle: Text(
-          'First two letters of the course code',
-          style: AppText.sans(size: T.fs12, color: T.ink3),
-        ),
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _deptFilterTile(
-              label: 'All departments',
-              selected: _dept == null,
-              onTap: () => Navigator.pop(context, ''),
-            ),
-            for (final d in depts)
-              _deptFilterTile(
-                label: d,
-                selected: _dept == d,
-                onTap: () => Navigator.pop(context, d),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted || result == null) return;
-    setState(() {
-      _dept = result.isEmpty ? null : result;
-      _limit = _pageSize;
-    });
-  }
+  Future<void> _openFilters(
+    List<String> depts,
+    List<String> slots,
+    List<double> creditOptions,
+  ) async {
+    String? nextDept = _dept;
+    String? nextSlot = _slot;
+    double? nextCredits = _credits;
 
-  Widget _deptFilterTile({
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Material(
-        color: selected ? T.accentTint : Colors.transparent,
-        borderRadius: BorderRadius.circular(T.rSm),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            child: Row(
+    final apply = await SheetScaffold.show<bool>(
+      context: context,
+      initialChildSize: 0.7,
+      child: StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          AppPaletteScope.watch(ctx);
+          return SheetScaffold(
+            title: 'Filters',
+            subtitle: Text(
+              'Department, slot, and credits',
+              style: AppText.sans(size: T.fs12, color: T.ink3),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  setSheetState(() {
+                    nextDept = null;
+                    nextSlot = null;
+                    nextCredits = null;
+                  });
+                },
+                child: const Text('Reset'),
+              ),
+            ],
+            primaryLabel: 'Apply',
+            onPrimary: () => Navigator.pop(ctx, true),
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: Text(
-                    label,
-                    style: AppText.mono(
-                      size: T.fs14,
-                      weight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: selected ? T.accentInk : T.ink,
-                    ),
-                  ),
+                Text(
+                  'Department',
+                  style: AppText.sans(size: T.fs13, weight: FontWeight.w600, color: T.ink),
                 ),
-                if (selected)
-                  Icon(Icons.check_rounded, color: T.accentInk, size: 20),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    AppFilterChip(
+                      label: 'All',
+                      selected: nextDept == null,
+                      compact: true,
+                      onTap: () => setSheetState(() => nextDept = null),
+                    ),
+                    for (final d in depts)
+                      AppFilterChip(
+                        label: d,
+                        selected: nextDept == d,
+                        compact: true,
+                        onTap: () => setSheetState(() => nextDept = nextDept == d ? null : d),
+                      ),
+                  ],
+                ),
+                if (slots.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'Slot',
+                    style: AppText.sans(size: T.fs13, weight: FontWeight.w600, color: T.ink),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      AppFilterChip(
+                        label: 'All',
+                        selected: nextSlot == null,
+                        compact: true,
+                        onTap: () => setSheetState(() => nextSlot = null),
+                      ),
+                      for (final s in slots)
+                        AppFilterChip(
+                          label: s,
+                          selected: nextSlot == s,
+                          compact: true,
+                          onTap: () => setSheetState(() => nextSlot = nextSlot == s ? null : s),
+                        ),
+                    ],
+                  ),
+                ],
+                if (creditOptions.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'Credits',
+                    style: AppText.sans(size: T.fs13, weight: FontWeight.w600, color: T.ink),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      AppFilterChip(
+                        label: 'All',
+                        selected: nextCredits == null,
+                        compact: true,
+                        onTap: () => setSheetState(() => nextCredits = null),
+                      ),
+                      for (final cr in creditOptions)
+                        AppFilterChip(
+                          label: _formatCredits(cr),
+                          selected: nextCredits == cr,
+                          compact: true,
+                          onTap: () => setSheetState(
+                            () => nextCredits = nextCredits == cr ? null : cr,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
+    if (!mounted || apply != true) return;
+    setState(() {
+      _dept = nextDept;
+      _slot = nextSlot;
+      _credits = nextCredits;
+      _limit = _pageSize;
+    });
   }
 
   @override
@@ -172,7 +242,19 @@ class _CoursesScreenState extends State<CoursesScreen> {
       );
     }
 
-    final depts = (catalog.courses.map((c) => c.department).toSet().toList()..sort());
+    final depts = catalog.courses.map((c) => c.department).toSet().toList()..sort();
+    final slots = catalog.courses
+        .map((c) => (c.slot.name ?? '').trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final creditOptions = catalog.courses
+        .map((c) => c.totalCredits)
+        .where((cr) => cr > 0)
+        .toSet()
+        .toList()
+      ..sort();
     final filtered = _filtered(catalog.courses);
     _filteredTotal = filtered.length;
     final cap = _limit.clamp(0, _filteredTotal);
@@ -207,9 +289,9 @@ class _CoursesScreenState extends State<CoursesScreen> {
               ),
               const SizedBox(width: 8),
               IconButton(
-                tooltip: _dept != null ? 'Department: $_dept' : 'Filter by department',
-                onPressed: () => _openDepartmentFilter(depts),
-                style: _dept != null
+                tooltip: _hasFilters ? 'Edit filters' : 'Filter by department, slot, or credits',
+                onPressed: () => _openFilters(depts, slots, creditOptions),
+                style: _hasFilters
                     ? IconButton.styleFrom(
                         backgroundColor: T.accentTint,
                         foregroundColor: T.accentInk,
@@ -220,20 +302,49 @@ class _CoursesScreenState extends State<CoursesScreen> {
             ],
           ),
         ),
-        if (_dept != null)
+        if (_hasFilters)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: AppFilterChip(
-                label: _dept!,
-                selected: true,
-                compact: true,
-                icon: Icons.close,
-                onTap: () => setState(() {
-                  _dept = null;
-                  _limit = _pageSize;
-                }),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  if (_dept != null)
+                    AppFilterChip(
+                      label: _dept!,
+                      selected: true,
+                      compact: true,
+                      icon: Icons.close,
+                      onTap: () => setState(() {
+                        _dept = null;
+                        _limit = _pageSize;
+                      }),
+                    ),
+                  if (_slot != null)
+                    AppFilterChip(
+                      label: 'Slot $_slot',
+                      selected: true,
+                      compact: true,
+                      icon: Icons.close,
+                      onTap: () => setState(() {
+                        _slot = null;
+                        _limit = _pageSize;
+                      }),
+                    ),
+                  if (_credits != null)
+                    AppFilterChip(
+                      label: '${_formatCredits(_credits!)} cr',
+                      selected: true,
+                      compact: true,
+                      icon: Icons.close,
+                      onTap: () => setState(() {
+                        _credits = null;
+                        _limit = _pageSize;
+                      }),
+                    ),
+                ],
               ),
             ),
           ),

@@ -26,7 +26,10 @@ class ClassNotificationService {
   NotificationTapHandler? onNotificationTap;
   final Set<String> _scheduledAttendPromptKeys = {};
 
-  Future<void> init({NotificationTapHandler? onTap}) async {
+  Future<void> init({
+    NotificationTapHandler? onTap,
+    bool requestPermissions = false,
+  }) async {
     if (onTap != null) onNotificationTap = onTap;
     if (_ready) return;
 
@@ -87,13 +90,26 @@ class ClassNotificationService {
         importance: Importance.high,
       ),
     );
-    await android?.requestNotificationsPermission();
-    await android?.requestExactAlarmsPermission();
+    if (requestPermissions) {
+      await android?.requestNotificationsPermission();
+      await android?.requestExactAlarmsPermission();
+    }
 
     await _plugin.cancel(id: 9001);
     await _plugin.cancel(id: 9002);
 
     _ready = true;
+  }
+
+  /// Explicitly prompt Android for notification + exact-alarm permissions.
+  /// Call only once on first launch or from a user-initiated settings action.
+  Future<void> requestAndroidPermissions() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    if (!_ready) await init();
+    final android = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    await android?.requestNotificationsPermission();
+    await android?.requestExactAlarmsPermission();
   }
 
   NotificationDetails get details => const NotificationDetails(

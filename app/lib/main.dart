@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'api/api_client.dart';
 import 'api/attendance_api.dart';
 import 'api/calendar_events_api.dart';
+import 'api/cancelled_classes_api.dart';
 import 'api/occupied_rooms_api.dart';
 import 'api/personal_events_api.dart';
 import 'api/courses_api.dart';
@@ -15,6 +16,7 @@ import 'api/history_api.dart';
 import 'api/course_policy_api.dart';
 import 'api/feedback_api.dart';
 import 'api/reports_api.dart';
+import 'api/admin_api.dart';
 import 'api/planner_api.dart';
 import 'api/reminders_api.dart';
 import 'api/fcm_api.dart';
@@ -45,7 +47,20 @@ Future<void> main() async {
     GoogleFonts.ibmPlexMono(),
   ]);
 
-  await ClassNotificationService.instance.init();
+  final localStore = await LocalStore.create();
+  final prefs = localStore.sharedPreferences;
+
+  // Ask Android for notification / exact-alarm permissions only once so users
+  // who decline are not nagged on every app launch.
+  const permPromptedKey = 'cg_notif_perm_prompted';
+  final shouldPromptPerms = !(prefs.getBool(permPromptedKey) ?? false);
+  if (shouldPromptPerms) {
+    await prefs.setBool(permPromptedKey, true);
+  }
+
+  await ClassNotificationService.instance.init(
+    requestPermissions: shouldPromptPerms,
+  );
 
   final apiClient = await ApiClient.create();
 
@@ -55,14 +70,13 @@ Future<void> main() async {
       await FcmService.instance.init(
         apiClient,
         fcmApi: FcmApi(apiClient),
+        requestPermission: shouldPromptPerms,
       );
     } catch (e) {
       debugPrint('[FCM] init failed: $e');
     }
   }
 
-  final localStore = await LocalStore.create();
-  final prefs = localStore.sharedPreferences;
   final updateReleaseStore = UpdateReleaseStore(prefs);
   final reminderStore = ReminderStore(
     prefs,
@@ -144,6 +158,7 @@ class ClassGridApp extends StatelessWidget {
         Provider<LocalStore>.value(value: localStore),
         Provider<UpdateReleaseStore>.value(value: updateReleaseStore),
         Provider<CalendarEventsApi>.value(value: CalendarEventsApi(apiClient)),
+        Provider<CancelledClassesApi>.value(value: CancelledClassesApi(apiClient)),
         Provider<PersonalEventsApi>.value(value: PersonalEventsApi(apiClient)),
         Provider<OccupiedRoomsApi>.value(value: OccupiedRoomsApi(apiClient)),
         Provider<CoursesApi>.value(value: CoursesApi(apiClient)),
@@ -151,6 +166,7 @@ class ClassGridApp extends StatelessWidget {
         Provider<CoursePolicyApi>.value(value: CoursePolicyApi(apiClient)),
         Provider<FeedbackApi>.value(value: FeedbackApi(apiClient)),
         Provider<ReportsApi>.value(value: ReportsApi(apiClient)),
+        Provider<AdminApi>.value(value: AdminApi(apiClient)),
         Provider<PlannerApi>.value(value: PlannerApi(apiClient)),
         ChangeNotifierProvider<CatalogProvider>.value(value: catalog),
         ChangeNotifierProvider<ExplorerCatalogProvider>.value(value: explorerCatalog),

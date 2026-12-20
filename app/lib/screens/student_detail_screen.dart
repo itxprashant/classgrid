@@ -6,6 +6,7 @@ import '../api/history_api.dart';
 import '../core/kerberos_meta.dart';
 import '../models/course_offering.dart';
 import '../models/student_summary.dart';
+import '../state/auth_provider.dart';
 import '../theme/app_palette_scope.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -32,6 +33,7 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> {
   StudentSummary? _student;
   List<CourseOffering>? _offerings;
   bool _loading = true;
+  bool _needsLogin = false;
   String? _error;
 
   @override
@@ -44,7 +46,15 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _needsLogin = false;
     });
+    if (!context.read<AuthProvider>().isLoggedIn) {
+      setState(() {
+        _loading = false;
+        _needsLogin = true;
+      });
+      return;
+    }
     try {
       final data = await context.read<HistoryApi>().fetchStudentOfferings(widget.kerberos);
       if (!mounted) return;
@@ -57,7 +67,11 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e is ApiException ? e.message : 'Could not load courses';
+        if (e is ApiException && e.code == 'not_authenticated') {
+          _needsLogin = true;
+        } else {
+          _error = e is ApiException ? e.message : 'Could not load courses';
+        }
       });
     }
   }
@@ -109,9 +123,23 @@ class _StudentDetailScreenState extends State<StudentDetailScreen> {
       subtitle: Text(widget.kerberos, style: AppText.mono(size: T.fs13, color: T.ink3)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? EmptyState(message: _error!, icon: Icons.error_outline)
-              : _buildBody(context),
+          : _needsLogin
+              ? _loginGate()
+              : _error != null
+                  ? EmptyState(message: _error!, icon: Icons.error_outline)
+                  : _buildBody(context),
+    );
+  }
+
+  Widget _loginGate() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(T.space16, 0, T.space16, T.space32),
+      children: const [
+        SizedBox(height: T.space24),
+        LoginRequired(
+          message: 'Sign in with your IITD account to view student records.',
+        ),
+      ],
     );
   }
 

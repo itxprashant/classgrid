@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../api/api_client.dart';
 import '../api/history_api.dart';
 import '../models/instructor_summary.dart';
+import '../state/auth_provider.dart';
 import '../theme/app_palette_scope.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -32,6 +33,7 @@ class _ProfExplorerScreenState extends State<ProfExplorerScreen> {
   Timer? _debounce;
   List<InstructorSummary> _results = [];
   bool _loading = false;
+  bool _needsLogin = false;
   String? _error;
   String _lastQuery = '';
 
@@ -54,6 +56,17 @@ class _ProfExplorerScreenState extends State<ProfExplorerScreen> {
         _results = [];
         _loading = false;
         _error = null;
+        _needsLogin = false;
+        _lastQuery = q;
+      });
+      return;
+    }
+    if (!context.read<AuthProvider>().isLoggedIn) {
+      setState(() {
+        _results = [];
+        _loading = false;
+        _error = null;
+        _needsLogin = true;
         _lastQuery = q;
       });
       return;
@@ -61,6 +74,7 @@ class _ProfExplorerScreenState extends State<ProfExplorerScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _needsLogin = false;
       _lastQuery = q;
     });
     try {
@@ -74,7 +88,11 @@ class _ProfExplorerScreenState extends State<ProfExplorerScreen> {
       if (!mounted || _lastQuery != q) return;
       setState(() {
         _loading = false;
-        _error = e is ApiException ? e.message : 'Search failed';
+        if (e is ApiException && e.code == 'not_authenticated') {
+          _needsLogin = true;
+        } else {
+          _error = e is ApiException ? e.message : 'Search failed';
+        }
       });
     }
   }
@@ -134,7 +152,13 @@ class _ProfExplorerScreenState extends State<ProfExplorerScreen> {
             const SizedBox(height: T.space12),
             Text(_error!, style: AppText.sans(size: T.fs13, color: T.danger)),
           ],
-          if (_controller.text.trim().length < 2 && !_loading) ...[
+          if (_needsLogin && !_loading) ...[
+            const SizedBox(height: T.space24),
+            const LoginRequired(
+              message: 'Sign in with your IITD account to search professor records. '
+                  'Instructor data is never shown to anonymous visitors.',
+            ),
+          ] else if (_controller.text.trim().length < 2 && !_loading) ...[
             const SizedBox(height: T.space24),
             EmptyState(
               message: 'Type at least 2 characters to search past and current offerings.',

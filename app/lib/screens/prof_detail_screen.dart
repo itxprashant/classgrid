@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../api/api_client.dart';
 import '../api/history_api.dart';
 import '../models/course_offering.dart';
+import '../state/auth_provider.dart';
 import '../theme/app_palette_scope.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -30,6 +31,7 @@ class _ProfDetailScreenState extends State<ProfDetailScreen> {
   List<CourseOffering>? _offerings;
   String? _displayName;
   bool _loading = true;
+  bool _needsLogin = false;
   String? _error;
 
   @override
@@ -42,7 +44,15 @@ class _ProfDetailScreenState extends State<ProfDetailScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _needsLogin = false;
     });
+    if (!context.read<AuthProvider>().isLoggedIn) {
+      setState(() {
+        _loading = false;
+        _needsLogin = true;
+      });
+      return;
+    }
     try {
       final data = await context.read<HistoryApi>().fetchInstructorOfferings(widget.instructorEmail);
       if (!mounted) return;
@@ -55,7 +65,11 @@ class _ProfDetailScreenState extends State<ProfDetailScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e is ApiException ? e.message : 'Could not load offerings';
+        if (e is ApiException && e.code == 'not_authenticated') {
+          _needsLogin = true;
+        } else {
+          _error = e is ApiException ? e.message : 'Could not load offerings';
+        }
       });
     }
   }
@@ -83,9 +97,13 @@ class _ProfDetailScreenState extends State<ProfDetailScreen> {
       subtitle: Text(widget.instructorEmail, style: AppText.mono(size: T.fs13, color: T.ink3)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? EmptyState(message: _error!, icon: Icons.error_outline)
-              : _buildBody(context),
+          : _needsLogin
+              ? const LoginRequired(
+                  message: 'Sign in with your IITD account to view instructor records.',
+                )
+              : _error != null
+                  ? EmptyState(message: _error!, icon: Icons.error_outline)
+                  : _buildBody(context),
     );
   }
 

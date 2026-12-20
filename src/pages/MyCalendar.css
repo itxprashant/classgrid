@@ -301,22 +301,62 @@
     box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-.mycal__show-classes {
+.mycal__configure {
+    position: relative;
+}
+
+.mycal__configure .btn {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+}
+
+.mycal__configure-chevron {
+    font-size: 10px;
+    line-height: 1;
+    opacity: 0.75;
+}
+
+.mycal__configure-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 40;
+    min-width: 220px;
+    padding: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    box-shadow: var(--shadow-card);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.mycal__configure-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
     font-size: var(--fs-14);
     color: var(--ink-2);
     cursor: pointer;
     user-select: none;
 }
 
-.mycal__show-classes input {
+.mycal__configure-item:hover {
+    background: var(--surface-sunk);
+    color: var(--ink);
+}
+
+.mycal__configure-item input {
     width: 15px;
     height: 15px;
     margin: 0;
     accent-color: var(--accent);
     cursor: pointer;
+    flex-shrink: 0;
 }
 
 .mycal__planner-hint {
@@ -602,6 +642,18 @@
 .mycal__class-chip--lab .mycal__class-chip-meta {
     color: var(--lab-ink);
     opacity: 0.85;
+}
+
+.mycal__class-chip--cancelled {
+    background: var(--danger-tint);
+    border-color: var(--danger-edge);
+    border-style: solid;
+    color: var(--danger);
+}
+
+.mycal__class-chip--cancelled .mycal__class-chip-meta {
+    color: var(--danger);
+    opacity: 0.9;
 }
 
 .mycal__chip {
@@ -1173,6 +1225,40 @@
 .mycal__day-item--lab {
     background: var(--lab-tint);
     border-color: var(--lab-edge);
+}
+
+.mycal__day-item--cancelled {
+    background: var(--danger-tint);
+    border-color: var(--danger-edge);
+}
+
+.mycal__day-item--cancelled .mycal__day-item-title,
+.mycal__day-item--cancelled .mycal__day-item-meta {
+    color: var(--danger);
+}
+
+.mycal__day-item-cancelled {
+    font-weight: 500;
+    color: var(--danger);
+}
+
+.mycal__day-item-hint {
+    margin: 2px 0 0;
+    font-size: var(--fs-12);
+    color: var(--ink-3);
+    line-height: 1.35;
+}
+
+.mycal__day-item-kind--cancelled {
+    color: var(--danger);
+    border-color: var(--danger-edge);
+    background: var(--surface-overlay-solid);
+}
+
+.mycal__day-cancel-btn {
+    flex-shrink: 0;
+    align-self: center;
+    white-space: nowrap;
 }
 
 .mycal__day-item--quiz {
@@ -1767,8 +1853,9 @@
         gap: 8px;
     }
 
-    .mycal__show-classes {
-        justify-content: flex-start;
+    .mycal__configure-menu {
+        right: auto;
+        left: 0;
     }
 
     .mycal__modal-backdrop {

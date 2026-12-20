@@ -15,6 +15,8 @@ export default function CourseExplorer() {
     const [searchTerm, setSearchTerm] = useState('');
     const debouncedSearchTerm = useDebouncedValue(searchTerm, 200);
     const [department, setDepartment] = useState('');
+    const [slotFilter, setSlotFilter] = useState('');
+    const [creditsFilter, setCreditsFilter] = useState('');
     const [displayedCourses, setDisplayedCourses] = useState([]);
     const [page, setPage] = useState(1);
     const [loading, setLoading] = useState(true);
@@ -34,18 +36,42 @@ export default function CourseExplorer() {
             .map(([code, count]) => ({ code, count }));
     }, [coursesData]);
 
+    const slots = useMemo(() => {
+        const counts = new Map();
+        coursesData.forEach((course) => {
+            const slot = (course.slot?.name || '').trim();
+            if (slot) counts.set(slot, (counts.get(slot) || 0) + 1);
+        });
+        return Array.from(counts.entries())
+            .sort((a, b) => a[0].localeCompare(b[0]))
+            .map(([name, count]) => ({ name, count }));
+    }, [coursesData]);
+
+    const creditOptions = useMemo(() => {
+        const set = new Set();
+        coursesData.forEach((course) => {
+            const cr = Number(course.totalCredits);
+            if (Number.isFinite(cr) && cr > 0) set.add(cr);
+        });
+        return Array.from(set).sort((a, b) => a - b);
+    }, [coursesData]);
+
+    const hasFilters = Boolean(department || slotFilter || creditsFilter);
+
     const filteredCourses = useMemo(() => {
         const lowerTerm = debouncedSearchTerm.trim().toLowerCase();
         return coursesData.filter((course) => {
             const code = (course.courseCode || '').toUpperCase();
             if (department && code.slice(0, 2) !== department) return false;
+            if (slotFilter && (course.slot?.name || '').trim() !== slotFilter) return false;
+            if (creditsFilter && String(Number(course.totalCredits)) !== creditsFilter) return false;
             if (!lowerTerm) return true;
             const lcCode = code.toLowerCase();
             const name = (course.courseName || '').toLowerCase();
             const instr = (course.instructor || '').toLowerCase();
             return lcCode.includes(lowerTerm) || name.includes(lowerTerm) || instr.includes(lowerTerm);
         });
-    }, [debouncedSearchTerm, department, coursesData]);
+    }, [debouncedSearchTerm, department, slotFilter, creditsFilter, coursesData]);
 
     useEffect(() => {
         const end = page * ITEMS_PER_PAGE;
@@ -121,6 +147,58 @@ export default function CourseExplorer() {
                         ))}
                     </select>
                 </FormField>
+                <FormField label="Slot" htmlFor="ce-slot" className="ce__filter-field">
+                    <select
+                        id="ce-slot"
+                        className="field field--mono ce__dept"
+                        value={slotFilter}
+                        onChange={(e) => {
+                            setSlotFilter(e.target.value);
+                            setPage(1);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                    >
+                        <option value="">All slots</option>
+                        {slots.map((s) => (
+                            <option key={s.name} value={s.name}>
+                                {s.name} ({s.count})
+                            </option>
+                        ))}
+                    </select>
+                </FormField>
+                <FormField label="Credits" htmlFor="ce-credits" className="ce__filter-field">
+                    <select
+                        id="ce-credits"
+                        className="field field--mono ce__dept"
+                        value={creditsFilter}
+                        onChange={(e) => {
+                            setCreditsFilter(e.target.value);
+                            setPage(1);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                    >
+                        <option value="">All credits</option>
+                        {creditOptions.map((cr) => (
+                            <option key={cr} value={String(cr)}>
+                                {cr}
+                            </option>
+                        ))}
+                    </select>
+                </FormField>
+                {hasFilters && (
+                    <button
+                        type="button"
+                        className="btn btn--sm btn--ghost ce__clear-filters"
+                        onClick={() => {
+                            setDepartment('');
+                            setSlotFilter('');
+                            setCreditsFilter('');
+                            setPage(1);
+                        }}
+                    >
+                        Clear
+                    </button>
+                )}
                 <div className="ce__count tnum">
                     {filteredCourses.length.toLocaleString()} match{filteredCourses.length === 1 ? '' : 'es'}
                 </div>

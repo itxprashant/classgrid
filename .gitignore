@@ -93,3 +93,10 @@ Thumbs.db
 *.iml
 .cursor/
 .impeccable/
+
+# --- student PII (never commit) ---
+# Exported login/roster dumps contain real kerberos ids and names. Keep them
+# out of the repo; import via scripts/db/ from a secure location instead.
+android_app_logins.csv
+*_logins.csv
+app_logins*.csv

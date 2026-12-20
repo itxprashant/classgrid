@@ -18,7 +18,7 @@ const SEMESTER_CODE_RE = /^\d{4}$/;
 
 export default function CourseOffering() {
     const { courseCode, semesterCode } = useParams();
-    const { user } = useAuth();
+    const { user, login } = useAuth();
     const [offering, setOffering] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -83,6 +83,12 @@ export default function CourseOffering() {
     useEffect(() => {
         if (!offering || !SEMESTER_CODE_RE.test(semesterCode || '')) return undefined;
         let cancelled = false;
+        if (!user) {
+            setStudents([]);
+            setRosterLoading(false);
+            setRosterError(null);
+            return () => { cancelled = true; };
+        }
         setRosterLoading(true);
         setRosterError(null);
         fetchCourseStudents(courseCode, semesterCode)
@@ -99,7 +105,7 @@ export default function CourseOffering() {
                 if (!cancelled) setRosterLoading(false);
             });
         return () => { cancelled = true; };
-    }, [courseCode, semesterCode, offering]);
+    }, [courseCode, semesterCode, offering, user]);
 
     useEffect(() => {
         if (!user || !offering?.isActive) {
@@ -239,7 +245,21 @@ export default function CourseOffering() {
                         )}
                     </div>
 
-                    {rosterLoading ? (
+                    {!user ? (
+                        <div className="empty panel">
+                            <strong>Sign in to view enrolled students</strong>
+                            <p className="muted">
+                                Roster names and kerberos ids are only shown to signed-in IITD users.
+                            </p>
+                            <button
+                                type="button"
+                                className="btn btn--sm btn--primary"
+                                onClick={login}
+                            >
+                                Login with IITD
+                            </button>
+                        </div>
+                    ) : rosterLoading ? (
                         <div className="empty panel"><strong>Loading roster…</strong></div>
                     ) : rosterError ? (
                         <div className="empty panel"><strong>{rosterError}</strong></div>

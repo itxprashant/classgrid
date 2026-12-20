@@ -65,6 +65,7 @@ export async function searchInstructors(query) {
     const q = (query || '').trim();
     if (q.length < 2) return [];
     const res = await apiFetch(`/api/instructors/search?q=${encodeURIComponent(q)}`);
+    if (res.status === 401) throw new Error('not_authenticated');
     if (!res.ok) throw new Error('instructor_search_failed');
     const data = await res.json();
     return Array.isArray(data.results) ? data.results : [];
@@ -73,6 +74,7 @@ export async function searchInstructors(query) {
 export async function fetchInstructorOfferings(email) {
     const enc = encodeURIComponent((email || '').trim().toLowerCase());
     const res = await apiFetch(`/api/instructors/${enc}/offerings`);
+    if (res.status === 401) throw new Error('not_authenticated');
     if (!res.ok) throw new Error('instructor_offerings_failed');
     const data = await res.json();
     if (Array.isArray(data.offerings)) {
@@ -85,6 +87,7 @@ export async function searchStudents(query) {
     const q = (query || '').trim();
     if (q.length < 2) return [];
     const res = await apiFetch(`/api/students/search?q=${encodeURIComponent(q)}`);
+    if (res.status === 401) throw new Error('not_authenticated');
     if (!res.ok) throw new Error('student_search_failed');
     const data = await res.json();
     return Array.isArray(data.results) ? data.results : [];
@@ -93,6 +96,7 @@ export async function searchStudents(query) {
 export async function fetchStudentOfferings(kerberos) {
     const enc = encodeURIComponent((kerberos || '').trim().toLowerCase());
     const res = await apiFetch(`/api/students/${enc}/offerings`);
+    if (res.status === 401) throw new Error('not_authenticated');
     if (!res.ok) throw new Error('student_offerings_failed');
     const data = await res.json();
     if (Array.isArray(data.offerings)) {

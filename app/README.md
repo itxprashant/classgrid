@@ -13,8 +13,8 @@ flutter analyze && flutter test && flutter build apk --release
 **Release APK** (hosted on the ClassGrid VM at `https://classgrid.devclub.in/app/classgrid.apk`, same URL as the web “Get APK” button and `GET /api/app/version`):
 
 ```bash
-./scripts/release-android-apk.sh              # stage + deploy existing release APK
-./scripts/release-android-apk.sh --build      # flutter build apk --release, then deploy
+./scripts/release-android-apk.sh              # bump → build → upload APK → DB → API
+./scripts/release-android-apk.sh --no-bump    # rebuild/redeploy current pubspec version
 ```
 
 Bump `version:` in `app/pubspec.yaml` before each release. The script stages `dist/app/classgrid.apk`, upserts `app_release_config` in Postgres via `import_app_version.js`, then runs `./deploy.sh --api` and `--apk`. Use `--no-deploy` to skip deploy; `--build` to rebuild the APK first. The app calls `GET /api/app/version` at startup and blocks until the installed build is current.

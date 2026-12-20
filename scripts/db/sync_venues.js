@@ -5,6 +5,9 @@
  * Sync lecture halls from room allotment PDF into Postgres catalog.
  * Usage: DATABASE_URL=... node scripts/db/sync_venues.js --semester=2601
  *
+ * Production one-shot (download PDF → extract → prod import → deploy):
+ *   ./scripts/sync_venues.sh 2601
+ *
  * Prefers data/venue_map.json when present (pre-extracted), else runs
  * scripts/extract_venue_map.py (needs pypdf/PyPDF2).
  */

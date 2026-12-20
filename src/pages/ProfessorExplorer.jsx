@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
 import { searchInstructors } from '../utils/historyApi';
 import './ProfessorExplorer.css';
 
@@ -11,6 +12,7 @@ function initials(name) {
 }
 
 export default function ProfessorExplorer() {
+    const { user, loading: authLoading, login } = useAuth();
     const [query, setQuery] = useState('');
     const [results, setResults] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -18,7 +20,9 @@ export default function ProfessorExplorer() {
 
     useEffect(() => {
         const q = query.trim();
-        if (q.length < 2) {
+        // The directory is session-gated on the server; skip the request when
+        // signed out and let the render show the login prompt.
+        if (q.length < 2 || !user) {
             setResults([]);
             setError(null);
             setLoading(false);
@@ -33,18 +37,26 @@ export default function ProfessorExplorer() {
                     setResults(rows);
                     setLoading(false);
                 })
-                .catch(() => {
-                    setError('Search failed. Try again.');
+                .catch((e) => {
+                    setError(
+                        e && e.message === 'not_authenticated'
+                            ? 'Your session expired. Sign in again.'
+                            : 'Search failed. Try again.',
+                    );
                     setLoading(false);
                 });
         }, 350);
 
         return () => clearTimeout(timer);
-    }, [query]);
+    }, [query, user]);
 
     const trimmed = query.trim();
-    const showEmptyHint = !loading && trimmed.length < 2;
-    const showNoResults = !loading && trimmed.length >= 2 && results.length === 0 && !error;
+    // Anonymous visitors see the prompt immediately — the directory is
+    // session-gated, so letting them type a query first is a dead end.
+    const showLoginGate = !authLoading && !user;
+    const showEmptyHint = !loading && !showLoginGate && trimmed.length < 2;
+    const showNoResults =
+        !loading && !showLoginGate && trimmed.length >= 2 && results.length === 0 && !error;
 
     return (
         <div className="pe">
@@ -55,46 +67,67 @@ export default function ProfessorExplorer() {
                 </h1>
                 <p className="pe__sub">
                     Search by name or IITD email. Each result is one instructor — co-taught courses are linked separately.
+                    Requires an IITD login.
                 </p>
             </header>
 
-            <div className="pe__toolbar">
-                <div className="pe__search">
-                    <span className="pe__search-icon" aria-hidden="true">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <circle cx="11" cy="11" r="8" />
-                            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                        </svg>
-                    </span>
-                    <input
-                        id="prof-search"
-                        type="search"
-                        className="pe__search-input"
-                        placeholder="e.g. patel or @cse.iitd.ac.in"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        autoComplete="off"
-                    />
-                    {query && (
-                        <button
-                            type="button"
-                            className="pe__search-clear"
-                            onClick={() => setQuery('')}
-                            aria-label="Clear search"
-                        >
-                            ×
-                        </button>
+            {!showLoginGate && (
+                <div className="pe__toolbar">
+                    <div className="pe__search">
+                        <span className="pe__search-icon" aria-hidden="true">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <circle cx="11" cy="11" r="8" />
+                                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                            </svg>
+                        </span>
+                        <input
+                            id="prof-search"
+                            type="search"
+                            className="pe__search-input"
+                            placeholder="e.g. patel or @cse.iitd.ac.in"
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            autoComplete="off"
+                        />
+                        {query && (
+                            <button
+                                type="button"
+                                className="pe__search-clear"
+                                onClick={() => setQuery('')}
+                                aria-label="Clear search"
+                            >
+                                ×
+                            </button>
+                        )}
+                    </div>
+                    {results.length > 0 && (
+                        <span className="pe__count">
+                            {results.length} match{results.length === 1 ? '' : 'es'}
+                        </span>
                     )}
                 </div>
-                {results.length > 0 && (
-                    <span className="pe__count">
-                        {results.length} match{results.length === 1 ? '' : 'es'}
-                    </span>
-                )}
-            </div>
+            )}
 
             {loading && <p className="pe__loading">Searching catalog history…</p>}
             {error && <p className="pe__error">{error}</p>}
+
+            {showLoginGate && (
+                <div className="pe__hint panel">
+                    <strong>Sign in to search professors</strong>
+                    <p className="muted">
+                        Instructor records are only available to signed-in IITD users.
+                        ClassGrid never shows them to anonymous visitors.
+                    </p>
+                    <button
+                        type="button"
+                        className="btn btn--sm btn--primary"
+                        onClick={login}
+                        disabled={authLoading}
+                    >
+                        Login with IITD
+                    </button>
+                </div>
+            )}
 
             {showEmptyHint && (
                 <div className="pe__hint panel">

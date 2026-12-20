@@ -404,7 +404,7 @@ class _CourseGradeRow extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           SizedBox(
-            width: 88,
+            width: 96,
             child: DropdownButtonFormField<String?>(
               key: ValueKey('${row.code}-$selection'),
               initialValue: selection,

@@ -26,12 +26,12 @@ class CatalogProvider extends ChangeNotifier {
 
   Course? byCode(String code) => _index[code.toUpperCase()];
 
-  /// Fill empty [SelectedCourse.lectureHall] from the live catalog (stale plans).
+  /// Prefer live catalog [SelectedCourse.lectureHall] over the plan snapshot.
+  /// Venue sync updates the catalog; plans keep add-time halls until refreshed.
   List<SelectedCourse> enrichSelectedCourses(List<SelectedCourse> courses) {
     return courses.map((c) {
-      if (c.lectureHall != null && c.lectureHall!.isNotEmpty) return c;
       final hall = byCode(c.courseCode)?.lectureHall;
-      if (hall == null || hall.isEmpty) return c;
+      if (hall == null || hall.isEmpty || hall == c.lectureHall) return c;
       return SelectedCourse(
         courseCode: c.courseCode,
         courseName: c.courseName,

@@ -34,4 +34,10 @@ class AppConfig {
     'SKIP_VERSION_CHECK',
     defaultValue: false,
   );
+
+  /// Public URL of the privacy policy.
+  static const String privacyPolicyUrl = 'https://classgrid.devclub.in/privacy';
+
+  /// Public URL where users can request account deletion.
+  static const String accountDeletionUrl = 'https://classgrid.devclub.in/account';
 }

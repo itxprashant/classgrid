@@ -14,6 +14,7 @@ clients fetch it at runtime — nothing is bundled from `src/*.json` anymore.
 |------|---------|
 | Full semester refresh (local or prod `DATABASE_URL`) | `./scripts/db/refresh_semester.sh 2601` |
 | **LDAP student lists → prod (VPN)** | `./scripts/sync_student_enrollments.sh 2601` |
+| **Venues → prod (allotment PDF)** | `./scripts/sync_venues.sh 2601` |
 | LDAP fetch/import (local / split) | `./scripts/fetch_student_enrollments.sh 2601 --fetch-only` then `--import` |
 | Run any importer on **production VM** | `./scripts/db/run_on_prod.sh import_student_data.js --semester=2601` (add `--with-data` for full semester refresh / seed) |
 | One-time seed from legacy JSON files | `node scripts/db/seed_from_files.js` |
@@ -21,7 +22,7 @@ clients fetch it at runtime — nothing is bundled from `src/*.json` anymore.
 | Rebuild per-prof `instructors[]` on existing catalog rows | `node scripts/db/backfill_instructors.js` (then `./deploy.sh --api`) |
 | Prefill student hostels from CSV | `node scripts/db/import_student_hostels.js` (default: `data/student_hostels.csv`) |
 | Local Postgres + migrate + seed | `./scripts/db/bootstrap_local.sh` |
-| Ship Android APK + bump version in DB | `./scripts/android-keystore-init.sh` (once), then `./scripts/bump-app-version.sh` + `./scripts/release-android-apk.sh --build` — [docs/ANDROID_SIGNING.md](../docs/ANDROID_SIGNING.md) |
+| Ship Android APK + bump version in DB | `./scripts/android-keystore-init.sh` (once), then `./scripts/release-android-apk.sh` (bump → build → upload APK → DB) — [docs/ANDROID_SIGNING.md](../docs/ANDROID_SIGNING.md) |
 | Deploy code (restart API cache) | `./deploy.sh --api` |
 
 ---
@@ -73,36 +74,33 @@ NODE_PATH=./node_modules node ../scripts/db/import_catalog.js --semester=2601
 
 `run_on_prod.sh` and `bootstrap_local.sh` set `NODE_PATH` for you.
 
-### Python (venue sync only)
+### Venue sync (room allotment PDF)
 
-`sync_venues.js` shells out to `scripts/extract_venue_map.py`, which needs
-**PyPDF2**:
+Production one-shot (download PDF → extract → update `lectureHall` → deploy):
 
 ```bash
-pip install PyPDF2
+./scripts/sync_venues.sh 2601
+./scripts/sync_venues.sh 2601 --use-local   # skip download; use data/Room_Allotment_Chart.pdf
+./scripts/sync_venues.sh 2601 --no-deploy   # skip ./deploy.sh --api / --static
+./scripts/sync_venues.sh 2601 --dry-run     # download + extract only
 ```
 
-Set the allotment PDF when IITD publishes a new one:
+Lower-level: [`sync_venues.js`](db/sync_venues.js) + [`extract_venue_map.py`](extract_venue_map.py)
+(needs **pypdf** or **PyPDF2**). Optional env:
 
 ```bash
 export ROOM_ALLOTMENT_PDF_URL='https://roombooking.iitd.ac.in/allot/files/Room_Allotment_Chart.pdf'
-# optional local cache: data/Room_Allotment_Chart.pdf
 export ROOM_ALLOTMENT_SOURCE_SEMESTER=2601
 ```
 
 **Campus room list (client fallback, no DB):** when the active catalog has no
 `lectureHall` yet, web and Flutter merge [`data/campus_rooms.json`](../data/campus_rooms.json)
-into `/rooms` so users can browse room names with “schedule pending” labels.
-Regenerate from the latest allotment PDF and copy into client bundles:
+into `/rooms`. `sync_venues.sh` regenerates this automatically; standalone:
 
 ```bash
 ./scripts/generate_campus_rooms.sh
 # writes data/campus_rooms.json → public/campus_rooms.json + app/assets/campus_rooms.json
-git add data/campus_rooms.json public/campus_rooms.json app/assets/campus_rooms.json
 ```
-
-This does **not** update Postgres — use `sync_venues.js` for that after catalog import.
-Deploy static assets (`./deploy.sh --static`) so `/campus_rooms.json` is live.
 
 ### Migrations
 
@@ -321,7 +319,7 @@ Expect `activeSemester` to match the new code and `catalogCount` > 0.
 
 | Script | Description |
 |--------|-------------|
-| [`release-android-apk.sh`](release-android-apk.sh) | Build/stage APK, upsert version via `run_on_prod.sh` (when `ssh mydevclub` works) or local `import_app_version.js`, deploy `--api` + `--apk`. |
+| [`release-android-apk.sh`](release-android-apk.sh) | One-shot Android release: interactive bump → build → **upload APK** → Postgres version → API restart. |
 
 ---
 

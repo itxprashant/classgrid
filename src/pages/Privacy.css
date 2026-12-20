@@ -1,0 +1,129 @@
+.privacy {
+    padding-top: 96px;
+    padding-bottom: 64px;
+}
+
+.privacy__head {
+    margin-bottom: 32px;
+    max-width: 62ch;
+}
+
+.privacy__title {
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-size: 2.4rem;
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    margin: 0 0 10px;
+}
+
+.privacy__meta {
+    font-size: var(--fs-12);
+    margin: 0 0 16px;
+}
+
+.privacy__lede {
+    margin: 0;
+    font-size: var(--fs-16);
+    line-height: 1.55;
+    color: var(--ink-2);
+}
+
+.privacy__body {
+    max-width: 68ch;
+}
+
+.privacy__body h2 {
+    margin-top: 2.25rem;
+}
+
+.privacy__body h2:first-child {
+    margin-top: 0;
+}
+
+.privacy__body h3 {
+    margin-top: 1.5rem;
+}
+
+.privacy__body p {
+    font-size: var(--fs-15);
+    line-height: 1.6;
+    color: var(--ink-2);
+    margin: 0 0 1rem;
+}
+
+.privacy__body code {
+    font-size: var(--fs-13);
+    padding: 1px 5px;
+    border-radius: var(--r-sm);
+    background: var(--surface-sunk);
+    border: 1px solid var(--line);
+}
+
+.privacy__list {
+    margin: 0 0 1rem;
+    padding-left: 1.15rem;
+    list-style: disc;
+}
+
+.privacy__list li {
+    font-size: var(--fs-15);
+    line-height: 1.6;
+    color: var(--ink-2);
+    margin-bottom: 0.4rem;
+}
+
+.privacy__list li::marker {
+    color: var(--ink-4);
+}
+
+.privacy__table-wrap {
+    overflow-x: auto;
+    margin: 0 0 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+}
+
+.privacy__table-wrap .table {
+    margin: 0;
+}
+
+.privacy__table-wrap .table th:first-child,
+.privacy__table-wrap .table td:first-child {
+    padding-left: 1rem;
+}
+
+.privacy__table-wrap .table th:last-child,
+.privacy__table-wrap .table td:last-child {
+    padding-right: 1rem;
+}
+
+.privacy__note {
+    padding: 0.75rem 1rem;
+    border-left: 2px solid var(--line-strong);
+    color: var(--ink-3);
+    font-size: var(--fs-14);
+    line-height: 1.55;
+}
+
+.privacy__link {
+    color: var(--accent-ink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.privacy__link:hover {
+    color: var(--accent);
+}
+
+@media (max-width: 640px) {
+    .privacy {
+        padding: 88px 16px 48px;
+    }
+
+    .privacy__title {
+        font-size: 2rem;
+    }
+}

@@ -15,11 +15,13 @@ import 'cgpa_calculator_screen.dart';
 import 'calendar_screen.dart';
 import 'courses_screen.dart';
 import 'about_screen.dart';
+import 'admin/admin_shell_screen.dart';
 import 'empty_halls_screen.dart';
 import 'feedback_screen.dart';
 import 'plan_screen.dart';
 import 'prof_explorer_screen.dart';
 import 'student_explorer_screen.dart';
+import 'account_screen.dart';
 import 'rooms_screen.dart';
 import 'settings_screen.dart';
 
@@ -173,6 +175,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     });
   }
 
+  void _openAdmin() {
+    setState(() => _drawerRoute = AppDrawerRoute.admin);
+    pushAppRoute<void>(context, const AdminShellScreen()).then((_) {
+      if (mounted) setState(() => _drawerRoute = null);
+    });
+  }
+
   void _openSettings() {
     setState(() => _drawerRoute = AppDrawerRoute.settings);
     pushAppRoute<void>(context, const SettingsScreen()).then((_) {
@@ -183,6 +192,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void _openAbout() {
     setState(() => _drawerRoute = AppDrawerRoute.about);
     pushAppRoute<void>(context, const AboutScreen()).then((_) {
+      if (mounted) setState(() => _drawerRoute = null);
+    });
+  }
+
+  void _openAccount() {
+    setState(() => _drawerRoute = AppDrawerRoute.account);
+    pushAppRoute<void>(context, const AccountScreen()).then((_) {
       if (mounted) setState(() => _drawerRoute = null);
     });
   }
@@ -227,6 +243,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         onOpenCgpaCalculator: _openCgpaCalculator,
         onOpenProfExplorer: _openProfExplorer,
         onOpenStudentExplorer: _openStudentExplorer,
+        onOpenAccount: _openAccount,
+        onOpenAdmin: _openAdmin,
         onOpenSettings: _openSettings,
         onOpenFeedback: _openFeedback,
         onOpenAbout: _openAbout,

@@ -6,6 +6,7 @@ import '../core/attendance.dart';
 import '../core/planner_classes.dart';
 import '../core/semester_schedule.dart';
 import '../models/plan.dart';
+import '../notifications/class_notification_service.dart';
 import '../state/planner_store.dart';
 import '../storage/attendance_store.dart';
 import '../theme/app_palette_scope.dart';
@@ -134,6 +135,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 ),
                 value: attendance.markNotifyEnabled,
                 onChanged: (v) async {
+                  if (v) {
+                    await ClassNotificationService.instance.requestAndroidPermissions();
+                  }
                   await attendance.setMarkNotifyEnabled(v);
                   await attendance.onPlannerChanged(
                     courses: planner.selectedCourses,
@@ -151,6 +155,38 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     );
   }
 
+  String _shortKind(String kind) {
+    switch (kind) {
+      case 'lecture':
+        return 'L';
+      case 'tutorial':
+        return 'T';
+      case 'lab':
+        return 'Lab';
+      default:
+        return kind;
+    }
+  }
+
+  String _thresholdSummary(
+    SelectedCourse course,
+    List<String> kinds,
+    AttendanceStore attendance,
+    String? kindFilter,
+  ) {
+    if (kindFilter != null) {
+      return 'req ${attendance.thresholdForKind(course.courseCode, kindFilter)}%';
+    }
+    final values = {
+      for (final k in kinds) k: attendance.thresholdForKind(course.courseCode, k),
+    };
+    if (values.values.toSet().length == 1) {
+      return 'req ${values.values.first}%';
+    }
+    final parts = [for (final k in kinds) '${_shortKind(k)} ${values[k]}%'];
+    return 'req ${parts.join(' · ')}';
+  }
+
   bool _courseBelowThreshold({
     required SelectedCourse course,
     required AttendanceStore attendance,
@@ -160,14 +196,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final kinds = <String>['lecture'];
     if (course.tutorial) kinds.add('tutorial');
     if (course.lab) kinds.add('lab');
-    final threshold = attendance.thresholdFor(course.courseCode);
-
-    int present = 0;
-    int absent = 0;
-    double? aggPercent;
 
     for (final kind in kinds) {
       if (kindFilter != null && kindFilter != kind) continue;
+      final threshold = attendance.thresholdForKind(course.courseCode, kind);
       final bucket = attendance.bucketFor(course.courseCode, kind) ??
           AttendanceBucket(courseCode: course.courseCode, sessionKind: kind);
       final stats = computeBucketStats(
@@ -175,17 +207,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         scheduledCount: scheduled['${course.courseCode}|$kind'] ?? 0,
         thresholdPercent: threshold,
       );
-      present += stats.present;
-      absent += stats.absent;
-      if (stats.percent != null) {
-        final p = stats.percent!;
-        aggPercent = aggPercent == null ? p : (aggPercent + p) / 2;
+      if (stats.percent != null && stats.percent! < threshold) {
+        return true;
       }
     }
-
-    final denom = present + absent;
-    final percent = denom > 0 ? (present / denom) * 100 : aggPercent;
-    return percent != null && percent < threshold;
+    return false;
   }
 
   void _openCourseSheet(
@@ -353,30 +379,31 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               int absent = 0;
               double? aggPercent;
               var worstSafe = 999;
-
-              final courseThreshold = attendance.thresholdFor(course.courseCode);
+              var below = false;
 
               for (final kind in kinds) {
                 if (_kindFilter != null && _kindFilter != kind) continue;
+                final kindThreshold = attendance.thresholdForKind(course.courseCode, kind);
                 final bucket = attendance.bucketFor(course.courseCode, kind) ??
                     AttendanceBucket(courseCode: course.courseCode, sessionKind: kind);
                 final stats = computeBucketStats(
                   bucket: bucket,
                   scheduledCount: scheduled['${course.courseCode}|$kind'] ?? 0,
-                  thresholdPercent: courseThreshold,
+                  thresholdPercent: kindThreshold,
                 );
                 present += stats.present;
                 absent += stats.absent;
                 if (stats.safeMissesLeft < worstSafe) worstSafe = stats.safeMissesLeft;
                 if (stats.percent != null) {
                   final p = stats.percent!;
+                  if (p < kindThreshold) below = true;
                   aggPercent = aggPercent == null ? p : (aggPercent + p) / 2;
                 }
               }
 
               final denom = present + absent;
               final percent = denom > 0 ? (present / denom) * 100 : aggPercent;
-              final below = percent != null && percent < courseThreshold;
+              final reqLabel = _thresholdSummary(course, kinds, attendance, _kindFilter);
 
               return Padding(
                 padding: const EdgeInsets.fromLTRB(T.space16, 0, T.space16, T.space8),
@@ -434,7 +461,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                           const SizedBox(height: T.space8),
                           Text(
                             denom > 0
-                                ? '$present present · $absent absent · $worstSafe safe misses left · req $courseThreshold%'
+                                ? '$present present · $absent absent · $worstSafe safe misses left · $reqLabel'
                                 : 'No marks yet — tap to set threshold & log sessions',
                             style: AppText.sans(size: T.fs12, color: T.ink3),
                           ),
@@ -513,7 +540,7 @@ class _CourseAttendanceSheet extends StatelessWidget {
               ),
               const SizedBox(height: T.space12),
               _ThresholdStepper(
-                label: 'Required attendance',
+                label: 'Default required',
                 value: attendance.thresholdFor(course.courseCode),
                 onDecrement: attendance.thresholdFor(course.courseCode) > 50
                     ? () => attendance.setCourseThreshold(
@@ -542,11 +569,11 @@ class _CourseAttendanceSheet extends StatelessWidget {
                       Builder(builder: (context) {
                         final bucket = attendance.bucketFor(course.courseCode, kind) ??
                             AttendanceBucket(courseCode: course.courseCode, sessionKind: kind);
-                        final courseThreshold = attendance.thresholdFor(course.courseCode);
+                        final kindThreshold = attendance.thresholdForKind(course.courseCode, kind);
                         final stats = computeBucketStats(
                           bucket: bucket,
                           scheduledCount: scheduled['${course.courseCode}|$kind'] ?? 0,
-                          thresholdPercent: courseThreshold,
+                          thresholdPercent: kindThreshold,
                         );
                         final sessions = _sessionsForCourse(
                           courseCode: course.courseCode,
@@ -558,15 +585,58 @@ class _CourseAttendanceSheet extends StatelessWidget {
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              _kindLabel(kind),
-                              style: AppText.sans(size: T.fs14, weight: FontWeight.w600),
-                            ),
-                            Text(
-                              stats.percent != null
-                                  ? '${stats.percent!.toStringAsFixed(0)}% · ${stats.present}P ${stats.absent}A · ${stats.safeMissesLeft} safe misses'
-                                  : '${stats.scheduled} scheduled · tap rows to mark',
-                              style: AppText.sans(size: T.fs12, color: T.ink3),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _kindLabel(kind),
+                                        style: AppText.sans(size: T.fs14, weight: FontWeight.w600),
+                                      ),
+                                      Text(
+                                        stats.percent != null
+                                            ? '${stats.percent!.toStringAsFixed(0)}% · ${stats.present}P ${stats.absent}A · ${stats.safeMissesLeft} safe misses'
+                                            : '${stats.scheduled} scheduled · tap rows to mark',
+                                        style: AppText.sans(size: T.fs12, color: T.ink3),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.remove_circle_outline, size: 18),
+                                  tooltip: 'Lower ${_kindLabel(kind)} requirement',
+                                  onPressed: kindThreshold > 50
+                                      ? () => attendance.setKindThreshold(
+                                            course.courseCode,
+                                            kind,
+                                            kindThreshold - 5,
+                                          )
+                                      : null,
+                                ),
+                                Text(
+                                  '$kindThreshold%',
+                                  style: AppText.mono(
+                                    size: T.fs12,
+                                    weight: FontWeight.w600,
+                                    color: kindThreshold != attendance.thresholdFor(course.courseCode)
+                                        ? T.accentInk
+                                        : T.ink2,
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.add_circle_outline, size: 18),
+                                  tooltip: 'Raise ${_kindLabel(kind)} requirement',
+                                  onPressed: kindThreshold < 100
+                                      ? () => attendance.setKindThreshold(
+                                            course.courseCode,
+                                            kind,
+                                            kindThreshold + 5,
+                                          )
+                                      : null,
+                                ),
+                              ],
                             ),
                             const SizedBox(height: T.space8),
                             if (sessions.isEmpty)

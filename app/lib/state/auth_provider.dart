@@ -14,10 +14,13 @@ class AuthProvider extends ChangeNotifier {
   AppUser? _user;
   bool _loading = true;
   bool _awaitingBrowserLogin = false;
+  bool _isAdmin = false;
 
   AppUser? get user => _user;
   bool get loading => _loading;
   bool get isLoggedIn => _user != null;
+  /// True when `GET /api/admin/me` succeeds (kerberos in `ADMIN_KERBERSES`).
+  bool get isAdmin => _isAdmin;
   bool get awaitingBrowserLogin => _awaitingBrowserLogin;
   ApiClient get client => _client;
 
@@ -31,6 +34,7 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
     if (!_client.hasSession) {
       _user = null;
+      _isAdmin = false;
       _loading = false;
       notifyListeners();
       return;
@@ -38,11 +42,26 @@ class AuthProvider extends ChangeNotifier {
     try {
       final data = await _client.requestJson('/api/me');
       _user = AppUser.fromJson(data);
+      await _refreshAdminFlag();
     } catch (_) {
       _user = null;
+      _isAdmin = false;
     } finally {
       _loading = false;
       notifyListeners();
+    }
+  }
+
+  Future<void> _refreshAdminFlag() async {
+    if (_user == null) {
+      _isAdmin = false;
+      return;
+    }
+    try {
+      await _client.requestJson('/api/admin/me');
+      _isAdmin = true;
+    } catch (_) {
+      _isAdmin = false;
     }
   }
 
@@ -87,6 +106,7 @@ class AuthProvider extends ChangeNotifier {
     }
     await _client.clearSession();
     _user = null;
+    _isAdmin = false;
     _awaitingBrowserLogin = false;
     notifyListeners();
   }

@@ -5,6 +5,7 @@ import '../api/api_client.dart';
 import '../api/courses_api.dart';
 import '../core/roster.dart';
 import '../models/enrolled_student.dart';
+import '../state/auth_provider.dart';
 import '../theme/app_palette_scope.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -27,6 +28,7 @@ class CourseRosterScreen extends StatefulWidget {
 class _CourseRosterScreenState extends State<CourseRosterScreen> {
   List<EnrolledStudent> _students = [];
   bool _loading = true;
+  bool _needsLogin = false;
   String? _error;
   bool _showBranchBreakdown = true;
 
@@ -40,7 +42,15 @@ class _CourseRosterScreenState extends State<CourseRosterScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _needsLogin = false;
     });
+    if (!context.read<AuthProvider>().isLoggedIn) {
+      setState(() {
+        _loading = false;
+        _needsLogin = true;
+      });
+      return;
+    }
     try {
       final roster = await context.read<CoursesApi>().fetchCourseStudents(widget.courseCode);
       if (!mounted) return;
@@ -52,7 +62,11 @@ class _CourseRosterScreenState extends State<CourseRosterScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e is ApiException ? e.message : 'Could not load roster';
+        if (e is ApiException && e.code == 'not_authenticated') {
+          _needsLogin = true;
+        } else {
+          _error = e is ApiException ? e.message : 'Could not load roster';
+        }
       });
     }
   }
@@ -71,13 +85,17 @@ class _CourseRosterScreenState extends State<CourseRosterScreen> {
           : null,
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? EmptyState(
-                  message: _error!,
-                  icon: Icons.error_outline,
-                  action: TextButton(onPressed: _load, child: const Text('Retry')),
+          : _needsLogin
+              ? const LoginRequired(
+                  message: 'Sign in with your IITD account to view this roster.',
                 )
-              : _students.isEmpty
+              : _error != null
+                  ? EmptyState(
+                      message: _error!,
+                      icon: Icons.error_outline,
+                      action: TextButton(onPressed: _load, child: const Text('Retry')),
+                    )
+                  : _students.isEmpty
                   ? EmptyState(
                       message: 'No students registered for this course yet.',
                       icon: Icons.people_outline,

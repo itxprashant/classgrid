@@ -8,6 +8,7 @@ import '../core/semester_schedule.dart';
 import '../core/timetable_layout.dart';
 import '../models/academic_day.dart';
 import '../models/calendar_event.dart';
+import '../models/cancelled_class.dart';
 import '../theme/app_palette_scope.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -44,6 +45,7 @@ class CalendarWeekGrid extends StatelessWidget {
     required this.weekDates,
     required this.classesByDate,
     required this.eventsByDate,
+    this.cancellationsByKey = const {},
     required this.onDayTap,
     required this.onEventTap,
   });
@@ -51,6 +53,7 @@ class CalendarWeekGrid extends StatelessWidget {
   final List<DateTime> weekDates;
   final Map<String, List<PlannerClass>> classesByDate;
   final Map<String, List<CalendarEvent>> eventsByDate;
+  final Map<String, CancelledClass> cancellationsByKey;
   final void Function(DateTime day) onDayTap;
   final void Function(CalendarEvent event, DateTime day) onEventTap;
 
@@ -110,6 +113,13 @@ class CalendarWeekGrid extends StatelessWidget {
       final allDay = <CalendarEvent>[];
 
       for (final s in classes) {
+        final matchKey = cancellationMatchKey(
+          date: key,
+          courseCode: s.courseCode,
+          kind: s.kind,
+          start: s.start,
+          end: s.end,
+        );
         timed.add(_TimedItem.classSession(
           colIdx: colIdx,
           courseCode: s.courseCode,
@@ -118,6 +128,7 @@ class CalendarWeekGrid extends StatelessWidget {
           start: s.start,
           end: s.end,
           location: s.location,
+          cancelled: cancellationsByKey.containsKey(matchKey),
         ));
       }
 
@@ -384,6 +395,7 @@ class _TimedItem {
     this.kind,
     this.kindLabel,
     this.location = '',
+    this.cancelled = false,
     this.event,
   });
 
@@ -395,6 +407,7 @@ class _TimedItem {
     required String start,
     required String end,
     String location = '',
+    bool cancelled = false,
   }) =>
       _TimedItem(
         colIdx: colIdx,
@@ -405,6 +418,7 @@ class _TimedItem {
         kind: kind,
         kindLabel: kindLabel,
         location: location,
+        cancelled: cancelled,
       );
 
   factory _TimedItem.event({
@@ -429,6 +443,7 @@ class _TimedItem {
   final String? kind;
   final String? kindLabel;
   final String location;
+  final bool cancelled;
   final CalendarEvent? event;
 }
 
@@ -657,30 +672,38 @@ class _TimedBlock extends StatelessWidget {
     var locLine = '';
 
     if (item.isClass) {
-      switch (item.kind) {
-        case 'tutorial':
-          tint = T.tutorialTint;
-          edge = T.tutorialEdge;
-          ink = T.tutorialInk;
-        case 'lab':
-          tint = T.labTint;
-          edge = T.labEdge;
-          ink = T.labInk;
-        default:
-          tint = T.lectureTint;
-          edge = T.lectureEdge;
-          ink = T.lectureInk;
-      }
-      body = item.courseCode ?? '';
-      final hall = item.location.isNotEmpty ? _shortHall(item.location) : '';
-      // ≤1h blocks: fold LH into type line (avoids mid-glyph clip). Longer: own line below.
-      if (hall.isNotEmpty && span < 1.25) {
-        final kind = item.kindLabel ?? '';
-        sub = kind.isEmpty ? hall : '$kind · $hall';
+      if (item.cancelled) {
+        tint = T.dangerTint;
+        edge = T.dangerEdge;
+        ink = T.danger;
+        body = item.courseCode ?? '';
+        sub = '(cancelled)';
       } else {
-        sub = item.kindLabel ?? '';
-        if (hall.isNotEmpty && !blockCompact) {
-          locLine = hall;
+        switch (item.kind) {
+          case 'tutorial':
+            tint = T.tutorialTint;
+            edge = T.tutorialEdge;
+            ink = T.tutorialInk;
+          case 'lab':
+            tint = T.labTint;
+            edge = T.labEdge;
+            ink = T.labInk;
+          default:
+            tint = T.lectureTint;
+            edge = T.lectureEdge;
+            ink = T.lectureInk;
+        }
+        body = item.courseCode ?? '';
+        final hall = item.location.isNotEmpty ? _shortHall(item.location) : '';
+        // ≤1h blocks: fold LH into type line (avoids mid-glyph clip). Longer: own line below.
+        if (hall.isNotEmpty && span < 1.25) {
+          final kind = item.kindLabel ?? '';
+          sub = kind.isEmpty ? hall : '$kind · $hall';
+        } else {
+          sub = item.kindLabel ?? '';
+          if (hall.isNotEmpty && !blockCompact) {
+            locLine = hall;
+          }
         }
       }
     } else {

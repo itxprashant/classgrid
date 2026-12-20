@@ -29,6 +29,7 @@ export default function AdminShell() {
 
             <nav className="admin__tabs" aria-label="Admin sections">
                 <NavLink to="/admin" end className={tabClass}>Overview</NavLink>
+                <NavLink to="/admin/users" className={tabClass}>Users</NavLink>
                 <NavLink to="/admin/feedback" className={tabClass}>Feedback</NavLink>
                 <NavLink to="/admin/reports" className={tabClass}>Reports</NavLink>
                 <NavLink to="/admin/push" className={tabClass}>Push</NavLink>

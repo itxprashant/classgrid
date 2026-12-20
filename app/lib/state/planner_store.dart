@@ -32,7 +32,9 @@ class PlannerStore extends ChangeNotifier {
     required CatalogProvider catalog,
   })  : _api = plannerApi,
         _store = store,
-        _catalog = catalog;
+        _catalog = catalog {
+    _catalog.addListener(_syncHallsFromCatalog);
+  }
 
   final PlannerApi _api;
   final LocalStore _store;
@@ -65,7 +67,31 @@ class PlannerStore extends ChangeNotifier {
     _selectedCourses = List.of(plan.selectedCourses);
     _timetableData = Map.of(plan.timetableData);
     _planReady = true;
+    _syncHallsFromCatalog();
     notifyListeners();
+  }
+
+  /// Overwrite plan lectureHall from the live catalog when allotment changes.
+  void _syncHallsFromCatalog() {
+    if (_selectedCourses.isEmpty || !_catalog.isReady) return;
+    final enriched = _catalog.enrichSelectedCourses(_selectedCourses);
+    var changed = false;
+    for (var i = 0; i < enriched.length; i++) {
+      if (enriched[i].lectureHall != _selectedCourses[i].lectureHall) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+    _selectedCourses = enriched;
+    unawaited(_store.savePlanLocal(currentPlan()));
+    notifyListeners();
+    if (_user != null && _planReady) {
+      _saveTimer?.cancel();
+      _saveTimer = Timer(const Duration(milliseconds: 800), () {
+        unawaited(_pushRemote());
+      });
+    }
   }
 
   /// Called whenever auth state resolves/changes.
@@ -93,6 +119,7 @@ class PlannerStore extends ChangeNotifier {
       if (hasSaved) {
         _selectedCourses = List.of(saved.selectedCourses);
         _timetableData = Map.of(saved.timetableData);
+        _syncHallsFromCatalog();
         // Keep SharedPreferences aligned so a later guest path / crash mid-edit
         // does not resurrect a diverged local plan.
         await _store.savePlanLocal(currentPlan());
@@ -159,17 +186,20 @@ class PlannerStore extends ChangeNotifier {
     _persist();
   }
 
-  /// Replaces the tutorial/lab session lists for a course (lecture preserved).
+  /// Replaces session lists for a course (lecture/tutorial/lab).
   void updateCourseTimings(
     String code, {
+    List<Session>? lecture,
     List<Session>? tutorial,
     List<Session>? lab,
+    bool setLecture = false,
     bool setTutorial = false,
     bool setLab = false,
   }) {
     final current = _timetableData[code];
     if (current == null) return;
     final next = current.copyWith(
+      lecture: setLecture ? (lecture ?? const []) : current.lecture,
       tutorial: setTutorial ? tutorial : current.tutorial,
       clearTutorial: setTutorial && (tutorial == null || tutorial.isEmpty),
       lab: setLab ? lab : current.lab,
@@ -253,6 +283,7 @@ class PlannerStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _catalog.removeListener(_syncHallsFromCatalog);
     _saveTimer?.cancel();
     _saveTimer = null;
     // Best-effort sync if the store is torn down with a pending debounce.

@@ -798,9 +798,24 @@ void main() {
     test('normalizeGradeSelection accepts numeric and special grades', () {
       expect(normalizeGradeSelection('9'), '9');
       expect(normalizeGradeSelection('w'), 'W');
+      expect(normalizeGradeSelection('s'), 'S');
+      expect(normalizeGradeSelection('ngu'), 'NGU');
       expect(normalizeGradeSelection('F'), 'F');
       expect(normalizeGradeSelection('3'), isNull);
       expect(normalizeGradeSelection('11'), isNull);
+    });
+
+    test('S and NGU are excluded from SGPA and CGPA', () {
+      const mixed = [
+        CgpaCourseRow(code: 'COL106', credits: 5, gradeSelection: '9'),
+        CgpaCourseRow(code: 'COD890', credits: 1, gradeSelection: 'S'),
+        CgpaCourseRow(code: 'SEM101', credits: 2, gradeSelection: 'NGU'),
+      ];
+      expect(computeSgpa(mixed), closeTo(9.0, 0.001));
+      expect(
+        computeCgpa(priorCgpa: 8.0, priorCredits: 20, rows: mixed),
+        closeTo((8.0 * 20 + 9 * 5) / 25, 0.001),
+      );
     });
   });
 

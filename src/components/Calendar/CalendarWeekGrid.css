@@ -386,6 +386,19 @@
     z-index: 2;
 }
 
+.tt-block--cancelled {
+    background: var(--danger-tint);
+    border-color: var(--danger-edge);
+    color: var(--danger);
+}
+
+.tt-block--cancelled .tt-block__code,
+.tt-block--cancelled .tt-block__type,
+.tt-block--cancelled .tt-block__time,
+.tt-block--cancelled .tt-block__loc {
+    color: var(--danger);
+}
+
 .tt-block--btn {
     cursor: pointer;
     z-index: 6;

@@ -29,11 +29,11 @@ Template only (safe to commit): `app/android/key.properties.example`.
 ## Build & deploy
 
 ```bash
-./scripts/bump-app-version.sh          # optional
-./scripts/release-android-apk.sh --build
+./scripts/release-android-apk.sh
 ```
 
-`--build` fails if `key.properties` is missing.
+Interactive bump, then build, upload APK, and only then update Postgres.
+Fails if `key.properties` is missing.
 
 `flutter build apk --release` without the init script still works locally but
 prints a warning and uses the **debug** key (not for production).

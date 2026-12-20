@@ -10,6 +10,7 @@ import { useAuth, apiFetch } from '../auth/AuthContext';
 import { useSemesterData } from '../data/SemesterDataContext';
 import SemesterDataGate from '../data/SemesterDataGate';
 import { fetchPlan, savePlan } from '../utils/plannerApi';
+import { enrichCoursesWithCatalogHalls } from '../utils/plannerLocal';
 import { getAcademicDay, parseDateKey } from '../utils/semesterSchedule';
 import { useDialogA11y } from '../utils/useDialogA11y';
 import { useDebouncedValue } from '../utils/useDebouncedValue';
@@ -124,6 +125,16 @@ export default function Generator() {
     useEffect(() => {
         setAllCourses(catalogCourses);
     }, [catalogCourses]);
+
+    // Refresh venues from live catalog when allotment sync updates halls
+    // (plans otherwise keep the lectureHall snapshot from add-time).
+    useEffect(() => {
+        const { courses, changed } = enrichCoursesWithCatalogHalls(
+            selectedCourses,
+            catalogCourses,
+        );
+        if (changed) setSelectedCourses(courses);
+    }, [catalogCourses, selectedCourses]);
 
     useEffect(() => {
         localStorage.setItem('selectedCourses', JSON.stringify(selectedCourses));
@@ -571,19 +582,11 @@ export default function Generator() {
         return { credits, conflicts };
     }, [selectedCourses, timetableData]);
 
-    // Enrich stale plans (saved before venue sync) with live catalog halls for /plan grid + list.
-    const coursesWithHalls = useMemo(() => {
-        const hallByCode = new Map(
-            (catalogCourses || [])
-                .filter((c) => c?.courseCode && c.lectureHall)
-                .map((c) => [c.courseCode, c.lectureHall])
-        );
-        return selectedCourses.map((c) => {
-            if (!c?.courseCode || c.lectureHall) return c;
-            const hall = hallByCode.get(c.courseCode);
-            return hall ? { ...c, lectureHall: hall } : c;
-        });
-    }, [selectedCourses, catalogCourses]);
+    // Display helper — state sync above keeps selectedCourses halls current too.
+    const coursesWithHalls = useMemo(
+        () => enrichCoursesWithCatalogHalls(selectedCourses, catalogCourses).courses,
+        [selectedCourses, catalogCourses],
+    );
 
     const openAddCourse = () => {
         setSearchQuery('');

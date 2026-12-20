@@ -22,6 +22,24 @@ export async function fetchAdminSummary() {
     return data;
 }
 
+export async function fetchAdminUsers({
+    limit = 50,
+    offset = 0,
+    client = '',
+    q = '',
+} = {}) {
+    const params = new URLSearchParams({
+        limit: String(limit),
+        offset: String(offset),
+    });
+    if (client) params.set('client', client);
+    if (q) params.set('q', q);
+    const res = await apiFetch(`/api/admin/users?${params}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw apiError(res, data);
+    return data;
+}
+
 export async function fetchAdminFeedback({
     limit = 50,
     offset = 0,

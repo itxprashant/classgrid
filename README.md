@@ -104,7 +104,7 @@ flutter test
 flutter build apk --release
 ```
 
-The mobile app is **not** deployed by `./deploy.sh` — ship the APK via sideload or Play Console. Catalog updates follow the backend deploy flow in [Course catalog](#course-catalog).
+The mobile app is **not** deployed by `./deploy.sh` — ship the APK via `./scripts/release-android-apk.sh`. Catalog updates follow the backend deploy flow in [Course catalog](#course-catalog).
 
 More detail (auth flow, state, parity gaps): [AGENTS.md § Mobile app](AGENTS.md#mobile-app-app).
 

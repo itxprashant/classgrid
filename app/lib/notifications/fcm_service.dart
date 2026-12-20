@@ -38,7 +38,11 @@ class FcmService {
   String? _lastToken;
   bool _initialized = false;
 
-  Future<void> init(ApiClient client, {required FcmApi fcmApi}) async {
+  Future<void> init(
+    ApiClient client, {
+    required FcmApi fcmApi,
+    bool requestPermission = false,
+  }) async {
     if (!Platform.isAndroid || _initialized) return;
 
     _fcmApi = fcmApi;
@@ -46,7 +50,9 @@ class FcmService {
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 
     final messaging = FirebaseMessaging.instance;
-    await messaging.requestPermission();
+    if (requestPermission) {
+      await messaging.requestPermission();
+    }
     await messaging.subscribeToTopic(broadcastTopic);
 
     FirebaseMessaging.onMessage.listen(_displayRemoteMessage);

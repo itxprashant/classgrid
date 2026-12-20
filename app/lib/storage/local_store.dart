@@ -20,6 +20,8 @@ class LocalStore {
   static const _kCatalogEtag = 'cg_catalog_etag';
   static const _kScheduleCache = 'cg_schedule_cache';
   static const _kExtraOccupiedCache = 'cg_extra_occupied_cache';
+  /// Same key / shape as web `calendarDisplayPrefs.js`.
+  static const _kCalendarDisplay = 'cg_calendar_display';
 
   static Future<LocalStore> create() async =>
       LocalStore(await SharedPreferences.getInstance());
@@ -180,5 +182,40 @@ class LocalStore {
 
   Future<void> saveExtraOccupiedCache(List<Map<String, dynamic>> slots) async {
     await _prefs.setString(_kExtraOccupiedCache, jsonEncode(slots));
+  }
+
+  // --- Calendar display prefs (show classes / show cancelled) ---
+
+  /// Defaults: both `true` when unset or invalid.
+  ({bool showClasses, bool showCancelledClasses}) loadCalendarDisplayPrefs() {
+    try {
+      final raw = _prefs.getString(_kCalendarDisplay);
+      if (raw == null) {
+        return (showClasses: true, showCancelledClasses: true);
+      }
+      final parsed = jsonDecode(raw);
+      if (parsed is! Map) {
+        return (showClasses: true, showCancelledClasses: true);
+      }
+      return (
+        showClasses: parsed['showClasses'] != false,
+        showCancelledClasses: parsed['showCancelledClasses'] != false,
+      );
+    } catch (_) {
+      return (showClasses: true, showCancelledClasses: true);
+    }
+  }
+
+  Future<void> saveCalendarDisplayPrefs({
+    required bool showClasses,
+    required bool showCancelledClasses,
+  }) async {
+    await _prefs.setString(
+      _kCalendarDisplay,
+      jsonEncode({
+        'showClasses': showClasses,
+        'showCancelledClasses': showCancelledClasses,
+      }),
+    );
   }
 }

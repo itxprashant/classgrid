@@ -37,9 +37,9 @@ class _Editable {
   _Editable({required this.day, required this.start, required this.end, this.location = ''});
 }
 
-/// Tutorial/lab session picker. Mirrors the web EdTiming component: add/remove
-/// sessions, day + start/end selects (08:00–21:00, 30-min steps), venue input,
-/// and a Save that persists only valid sessions (day picked, start < end).
+/// Lecture/tutorial/lab session picker. Mirrors the web EditTiming component:
+/// add/remove sessions, day + start/end selects (08:00–21:00, 30-min steps),
+/// venue override input, and a Save that persists only valid sessions.
 class EdTimingSheet extends StatefulWidget {
   const EdTimingSheet({
     super.key,
@@ -50,7 +50,8 @@ class EdTimingSheet extends StatefulWidget {
   final SelectedCourse course;
   final CourseTimetable current;
 
-  /// Returns the new tutorial/lab lists (null = clear) keyed by 'tutorial'/'lab'.
+  /// Returns the new session lists keyed by 'lecture'/'tutorial'/'lab'.
+  /// Tutorial/lab values may be null (clear); lecture is always a list.
   static Future<Map<String, List<Session>?>?> show(
     BuildContext context, {
     required SelectedCourse course,
@@ -67,12 +68,16 @@ class EdTimingSheet extends StatefulWidget {
 }
 
 class _EditTimingSheetState extends State<EdTimingSheet> {
+  late List<_Editable> _lectures;
   late List<_Editable> _tutorials;
   late List<_Editable> _labs;
 
   @override
   void initState() {
     super.initState();
+    _lectures = widget.current.lecture
+        .map((s) => _Editable(day: s.day.isEmpty ? '0' : s.day, start: s.start, end: s.end, location: s.location ?? ''))
+        .toList();
     _tutorials = (widget.current.tutorial ?? const [])
         .map((s) => _Editable(day: s.day.isEmpty ? '0' : s.day, start: s.start, end: s.end, location: s.location ?? ''))
         .toList();
@@ -93,13 +98,27 @@ class _EditTimingSheetState extends State<EdTimingSheet> {
   List<Session>? _valid(List<_Editable> items) {
     final out = items
         .where((t) => !_isInvalid(t))
-        .map((t) => Session(day: t.day, start: t.start, end: t.end, location: t.location))
+        .map((t) => Session(day: t.day, start: t.start, end: t.end, location: t.location.trim()))
         .toList();
     return out.isEmpty ? null : out;
   }
 
+  void _resetLectures() {
+    setState(() {
+      _lectures = widget.course.lectureTiming
+          .map((s) => _Editable(
+                day: s.day.isEmpty ? '0' : s.day,
+                start: s.start,
+                end: s.end,
+                location: '',
+              ))
+          .toList();
+    });
+  }
+
   void _save() {
-    final dropped = (widget.course.tutorial ? _countInvalid(_tutorials) : 0) +
+    final dropped = _countInvalid(_lectures) +
+        (widget.course.tutorial ? _countInvalid(_tutorials) : 0) +
         (widget.course.lab ? _countInvalid(_labs) : 0);
     if (dropped > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -110,7 +129,9 @@ class _EditTimingSheetState extends State<EdTimingSheet> {
         ),
       );
     }
-    final result = <String, List<Session>?>{};
+    final result = <String, List<Session>?>{
+      'lecture': _valid(_lectures) ?? const [],
+    };
     if (widget.course.tutorial) result['tutorial'] = _valid(_tutorials);
     if (widget.course.lab) result['lab'] = _valid(_labs);
     Navigator.of(context).pop(result);
@@ -136,6 +157,18 @@ class _EditTimingSheetState extends State<EdTimingSheet> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _sessionSection(
+            'Lectures',
+            _lectures,
+            () {
+              setState(() => _lectures.add(_Editable(day: '0', start: '0900', end: '1000')));
+            },
+            (i) => _confirmRemove('lecture ${i + 1}', i, (idx) => _lectures.removeAt(idx)),
+            venueHint: (widget.course.lectureHall?.isNotEmpty ?? false)
+                ? widget.course.lectureHall!
+                : 'e.g. LH 111',
+            onReset: widget.course.lectureTiming.isNotEmpty ? _resetLectures : null,
+          ),
           if (widget.course.tutorial)
             _sessionSection('Tutorials', _tutorials, () {
               setState(() => _tutorials.add(_Editable(day: '0', start: '0800', end: '0900')));
@@ -144,9 +177,6 @@ class _EditTimingSheetState extends State<EdTimingSheet> {
             _sessionSection('Labs', _labs, () {
               setState(() => _labs.add(_Editable(day: '0', start: '1400', end: '1600')));
             }, (i) => _confirmRemove('lab ${i + 1}', i, (idx) => _labs.removeAt(idx))),
-          if (!widget.course.tutorial && !widget.course.lab)
-            Text('This course has no tutorial or lab component.',
-                style: AppText.sans(size: T.fs13, color: T.ink3)),
         ],
       ),
     );
@@ -156,8 +186,10 @@ class _EditTimingSheetState extends State<EdTimingSheet> {
     String title,
     List<_Editable> items,
     VoidCallback onAdd,
-    Future<void> Function(int) onRemove,
-  ) {
+    Future<void> Function(int) onRemove, {
+    String? venueHint,
+    VoidCallback? onReset,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -165,6 +197,8 @@ class _EditTimingSheetState extends State<EdTimingSheet> {
         Row(
           children: [
             Expanded(child: Text(title, style: AppText.sans(size: T.fs16, weight: FontWeight.w600))),
+            if (onReset != null)
+              TextButton(onPressed: onReset, child: const Text('Reset')),
             TextButton.icon(onPressed: onAdd, icon: const Icon(Icons.add, size: 16), label: const Text('Add session')),
           ],
         ),
@@ -174,12 +208,18 @@ class _EditTimingSheetState extends State<EdTimingSheet> {
             child: Text('No ${title.toLowerCase()} added.', style: AppText.sans(size: T.fs13, color: T.ink3)),
           )
         else
-          for (int i = 0; i < items.length; i++) _sessionCard(title, items[i], i, onRemove),
+          for (int i = 0; i < items.length; i++) _sessionCard(title, items[i], i, onRemove, venueHint: venueHint),
       ],
     );
   }
 
-  Widget _sessionCard(String title, _Editable s, int index, Future<void> Function(int) onRemove) {
+  Widget _sessionCard(
+    String title,
+    _Editable s,
+    int index,
+    Future<void> Function(int) onRemove, {
+    String? venueHint,
+  }) {
     final label = title.substring(0, title.length - 1); // Tutorials -> Tutorial
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -240,7 +280,7 @@ class _EditTimingSheetState extends State<EdTimingSheet> {
             style: AppText.mono(size: T.fs13),
             decoration: InputDecoration(
               labelText: 'Venue',
-              hintText: label == 'Tutorial' ? 'e.g. IIA 201' : 'e.g. LH 111',
+              hintText: venueHint ?? (label == 'Tutorial' ? 'e.g. IIA 201' : 'e.g. LH 111'),
             ),
           ),
         ],

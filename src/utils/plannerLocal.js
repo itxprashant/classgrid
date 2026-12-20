@@ -21,6 +21,31 @@ export function persistPlanToLocal({ selectedCourses, timetableData }) {
     localStorage.setItem(TIMETABLE_DATA_KEY, JSON.stringify(timetableData));
 }
 
+/**
+ * Prefer live catalog lectureHall over the snapshot saved on the plan.
+ * Venue sync updates Postgres/catalog, but plans keep the hall from add-time
+ * until refreshed — without this, Plan/Calendar keep stale rooms until
+ * remove+re-add.
+ *
+ * @returns {{ courses: object[], changed: boolean }}
+ */
+export function enrichCoursesWithCatalogHalls(courses, catalogCourses) {
+    const hallByCode = new Map(
+        (catalogCourses || [])
+            .filter((c) => c?.courseCode && c.lectureHall)
+            .map((c) => [c.courseCode, c.lectureHall]),
+    );
+    let changed = false;
+    const next = (courses || []).map((c) => {
+        if (!c?.courseCode) return c;
+        const hall = hallByCode.get(c.courseCode);
+        if (!hall || hall === c.lectureHall) return c;
+        changed = true;
+        return { ...c, lectureHall: hall };
+    });
+    return { courses: next, changed };
+}
+
 export function isCourseOnPlan(courseCode) {
     const { selectedCourses } = loadPlanFromLocal();
     return selectedCourses.some((c) => c.courseCode === courseCode);

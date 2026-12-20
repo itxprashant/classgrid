@@ -20,12 +20,14 @@ const TIME_OPTIONS = generateTimeOptions();
 export default function EditTiming(props) {
     const { data, timetableData, setTimetableData, div_id } = props;
 
+    const [lectures, setLectures] = useState([]);
     const [tutorials, setTutorials] = useState([]);
     const [labs, setLabs] = useState([]);
     const [savedAt, setSavedAt] = useState(0);
 
     useEffect(() => {
         const courseData = timetableData[data.courseCode] || {};
+        setLectures(Array.isArray(courseData.lecture) ? courseData.lecture : []);
         if (data.tutorial) {
             setTutorials(courseData.tutorial && courseData.tutorial.length > 0 ? courseData.tutorial : []);
         }
@@ -33,6 +35,25 @@ export default function EditTiming(props) {
             setLabs(courseData.lab && courseData.lab.length > 0 ? courseData.lab : []);
         }
     }, [data.courseCode, timetableData, data.tutorial, data.lab]);
+
+    const addLecture = () => {
+        setLectures([...lectures, { day: '0', start: '0900', end: '1000', location: '' }]);
+    };
+
+    const updateLecture = (index, field, value) => {
+        const next = [...lectures];
+        next[index] = { ...next[index], [field]: value };
+        setLectures(next);
+    };
+
+    const removeLecture = (index) => {
+        setLectures(lectures.filter((_, i) => i !== index));
+    };
+
+    const resetLectures = () => {
+        const official = Array.isArray(data.lectureTiming) ? data.lectureTiming : [];
+        setLectures(official.map((l) => ({ day: l.day, start: l.start, end: l.end, location: '' })));
+    };
 
     const addTutorial = () => {
         setTutorials([...tutorials, { day: '0', start: '0800', end: '0900', location: '' }]);
@@ -65,6 +86,10 @@ export default function EditTiming(props) {
     const saveData = () => {
         const courseCode = data.courseCode;
         const next = { ...timetableData[courseCode] };
+        const validLectures = lectures
+            .filter((l) => l.day !== '0' && l.start && l.end && Number(l.start) < Number(l.end))
+            .map((l) => ({ day: l.day, start: l.start, end: l.end, location: (l.location || '').trim() }));
+        next.lecture = validLectures;
         if (data.tutorial) {
             const valid = tutorials
                 .filter((t) => t.day !== '0' && t.start && t.end && Number(t.start) < Number(t.end))
@@ -90,13 +115,31 @@ export default function EditTiming(props) {
     }, [savedAt]);
 
     const renderSession = (session, index, kind) => {
-        const update = kind === 'tutorial' ? updateTutorial : updateLab;
-        const remove = kind === 'tutorial' ? removeTutorial : removeLab;
+        const update = kind === 'lecture'
+            ? updateLecture
+            : kind === 'tutorial'
+                ? updateTutorial
+                : updateLab;
+        const remove = kind === 'lecture'
+            ? removeLecture
+            : kind === 'tutorial'
+                ? removeTutorial
+                : removeLab;
+        const label = kind === 'lecture'
+            ? 'Lecture'
+            : kind === 'tutorial'
+                ? 'Tutorial'
+                : 'Lab';
+        const venuePlaceholder = kind === 'lecture'
+            ? (data.lectureHall || 'e.g. LH 111')
+            : kind === 'tutorial'
+                ? 'e.g. IIA 201'
+                : 'e.g. LH 111';
         return (
             <div key={index} className="edit-timing__session">
                 <div className="edit-timing__session-row">
                     <span className="edit-timing__session-num">
-                        {kind === 'tutorial' ? 'Tutorial' : 'Lab'} {index + 1}
+                        {label} {index + 1}
                     </span>
                     <button
                         type="button"
@@ -143,7 +186,7 @@ export default function EditTiming(props) {
                         <label>Venue</label>
                         <input
                             type="text"
-                            placeholder={kind === 'tutorial' ? 'e.g. IIA 201' : 'e.g. LH 111'}
+                            placeholder={venuePlaceholder}
                             value={session.location || ''}
                             onChange={(e) => update(index, 'location', e.target.value)}
                         />
@@ -156,6 +199,27 @@ export default function EditTiming(props) {
     return (
         <div id={div_id} className="edit-timing">
             <div className="edit-timing__heading">Edit sessions</div>
+
+            <div>
+                <div className="edit-timing__section-head">
+                    <h5 className="edit-timing__section-title">Lectures</h5>
+                    <div className="edit-timing__section-actions">
+                        {Array.isArray(data.lectureTiming) && data.lectureTiming.length > 0 && (
+                            <button type="button" className="edit-timing__add" onClick={resetLectures}>
+                                Reset
+                            </button>
+                        )}
+                        <button type="button" className="edit-timing__add" onClick={addLecture}>
+                            + Add session
+                        </button>
+                    </div>
+                </div>
+                {lectures.length === 0 ? (
+                    <p className="edit-timing__empty">No lecture sessions added.</p>
+                ) : (
+                    lectures.map((l, i) => renderSession(l, i, 'lecture'))
+                )}
+            </div>
 
             {data.tutorial && (
                 <div>

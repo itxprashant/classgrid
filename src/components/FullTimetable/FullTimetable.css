@@ -20,7 +20,14 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     margin-bottom: 8px;
+}
+
+.edit-timing__section-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .edit-timing__section-title {
