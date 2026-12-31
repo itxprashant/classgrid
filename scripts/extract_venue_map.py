@@ -98,7 +98,21 @@ def normalize_cell(text):
         text,
     )
 
-    orphan_re = re.compile(r"(?<![A-Z0-9])(\d{1,2}[A-Z])(\(T\d*\))")
+    orphan_re = re.compile(r"(?<![A-Z0-9])(\d{1,2}[A-Z]?)(\(T\d*\))")
+    # Non-tutorial wrapped pair/section RHS:
+    #   COL3680/COL76 ... 80/COL780, ELL365/ELL728 ... 3/ELL787,
+    #   MTL1002/MTL10 ... 1(III)
+    rhs_orphan_re = re.compile(
+        r"(?<![A-Z0-9/])(\d{1,2}[A-Z]?)(/[A-Z]{3}\d{2,4}|\([IVX]+\))"
+    )
+    pair_incomplete_2_re = re.compile(
+        r"[A-Z]{3}\d{3,4}[A-Z]?/([A-Z]{3}\d{2})(?![0-9A-Z])"
+    )
+    # Only attach a 1-digit orphan to a 3-digit RHS that ended at a line wrap
+    # (so e.g. mid-line ELL8284/ELL884 is not corrupted into ELL8843).
+    pair_incomplete_3_eol_re = re.compile(
+        r"[A-Z]{3}\d{3,4}[A-Z]?/([A-Z]{3}\d{3})(?=[ \t]*\n)"
+    )
     # Prefer RHS of CODE/BASE pairs (MTL106/MTL200) over bare /MTL505 aliases.
     pair_incomplete_re = re.compile(
         r"[A-Z]{3}\d{3,4}[A-Z]?/([A-Z]{3}\d{2,4})(?![0-9A-Z])"
@@ -111,8 +125,10 @@ def normalize_cell(text):
             break
         frag, tut = m.group(1), m.group(2)
         before, after = text[: m.start()], text[m.end() :]
-        cands = list(pair_incomplete_re.finditer(before)) or list(
-            bare_incomplete_re.finditer(before)
+        cands = (
+            list(pair_incomplete_2_re.finditer(before))
+            or list(pair_incomplete_re.finditer(before))
+            or list(bare_incomplete_re.finditer(before))
         )
         if not cands:
             text = before + " " + after
@@ -120,11 +136,28 @@ def normalize_cell(text):
         c = cands[-1]
         base = c.group(1)
         # pair_incomplete_re captures BASE only; bare captures after slash.
-        # Locate the '/' before BASE for rewriting.
         base_start = c.start(1)
         mid = before[c.end(1) :]
         text = before[: base_start] + base + frag + tut + mid + after
-    return text
+
+    for _ in range(12):
+        m = rhs_orphan_re.search(text)
+        if not m:
+            break
+        frag, suffix = m.group(1), m.group(2)
+        before, after = text[: m.start()], text[m.end() :]
+        cands = list(pair_incomplete_2_re.finditer(before))
+        if not cands and len(re.match(r"\d+", frag).group(0)) == 1:
+            cands = list(pair_incomplete_3_eol_re.finditer(before))
+        if not cands:
+            break
+        c = cands[-1]
+        base = c.group(1)
+        base_start = c.start(1)
+        mid = before[c.end(1) :]
+        text = before[: base_start] + base + frag + suffix + mid + after
+
+    return text.replace("\n", " ")
 
 
 def strip_tutorial_groups(text):
@@ -227,10 +260,10 @@ def _iter_room_day_cells(lines):
             yield from emit_pending()
             continue
 
-        # Wrapped continuation — keep a space; normalize_cell() reattaches
-        # short fragments like 6A(T4) onto the correct CODE/BASE pair.
+        # Wrapped continuation — preserve newline so normalize_cell() can
+        # prefer line-end incomplete CODE/BASE pairs when reattaching orphans.
         if cell is not None:
-            cell += " " + line
+            cell += "\n" + line
         else:
             cell = line
 

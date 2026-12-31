@@ -45,6 +45,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   late DateTime _weekAnchor; // any day in the visible week
   _CalendarViewMode _viewMode = _CalendarViewMode.week;
   int _slideDirection = 1; // 1 = forward, -1 = back (for slide animation)
+  double? _weekScrollOffset;
   double _periodSwipeDx = 0;
   List<CalendarEvent> _shared = [];
   List<CalendarEvent> _personal = [];
@@ -805,6 +806,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
             classesByDate: classesByDate,
             eventsByDate: byDate,
             cancellationsByKey: cancellationsByKey,
+            initialScrollOffset: _weekScrollOffset,
+            onScrollOffsetChanged: (offset) => _weekScrollOffset = offset,
             onDayTap: _onDayTap,
             onEventTap: (event, day) => _openForm(EventDraft.fromEvent(event)),
           ),

@@ -17,6 +17,7 @@ import 'package:classgrid/models/app_version_info.dart';
 import 'package:classgrid/core/cgpa.dart';
 import 'package:classgrid/core/course_policy.dart';
 import 'package:classgrid/core/feedback.dart';
+import 'package:classgrid/core/timetable_layout.dart';
 import 'package:classgrid/models/course_policy.dart';
 import 'package:classgrid/models/calendar_event.dart';
 import 'package:classgrid/models/course.dart';
@@ -848,6 +849,68 @@ void main() {
       expect(isFeedbackSubmittable(''), isFalse);
       expect(isFeedbackSubmittable('123456789'), isFalse);
       expect(isFeedbackSubmittable('1234567890'), isTrue);
+    });
+  });
+
+  group('timetable layout', () {
+    test('keeps plan/room defaults at 07:00–21:00 and calendar at 00:00–24:00', () {
+      expect(TimetableLayout.startHour, 7);
+      expect(TimetableLayout.endHour, 21);
+      expect(TimetableLayout.hourCount, 14);
+      expect(TimetableLayout.calendarStartHour, 0);
+      expect(TimetableLayout.calendarEndHour, 24);
+      expect(TimetableLayout.calendarHourCount, 24);
+      expect(TimetableLayout.calendarFocusHour, 7);
+      expect(
+        TimetableLayout.calendarPlotHeight,
+        24 * TimetableLayout.calendarRowHeight,
+      );
+      expect(
+        TimetableLayout.calendarDefaultScrollOffset,
+        closeTo(6.75 * TimetableLayout.calendarRowHeight, 0.001),
+      );
+    });
+
+    test('maps early and late blocks on calendar bounds including 2400', () {
+      expect(
+        TimetableLayout.blockTop(
+          '0030',
+          baseStartHour: TimetableLayout.calendarStartHour,
+          cellHeight: TimetableLayout.calendarRowHeight,
+        ),
+        closeTo(0.5 * TimetableLayout.calendarRowHeight, 0.001),
+      );
+      expect(
+        TimetableLayout.blockHeight(
+          '2300',
+          '2400',
+          cellHeight: TimetableLayout.calendarRowHeight,
+        ),
+        closeTo(TimetableLayout.calendarRowHeight, 0.001),
+      );
+      expect(
+        TimetableLayout.lineTopForHour(
+          7,
+          baseStartHour: TimetableLayout.calendarStartHour,
+          cellHeight: TimetableLayout.calendarRowHeight,
+        ),
+        closeTo(7 * TimetableLayout.calendarRowHeight, 0.001),
+      );
+    });
+    test('calendarScrollOffsetForHour places current hour 35% down and clamps', () {
+      const vp = 520.0; // 10 hours visible at 52px/hr
+      expect(
+        TimetableLayout.calendarScrollOffsetForHour(1.0, viewportHeight: vp),
+        0.0,
+      );
+      expect(
+        TimetableLayout.calendarScrollOffsetForHour(14.0, viewportHeight: vp),
+        closeTo(14.0 * TimetableLayout.calendarRowHeight - vp * 0.35, 0.001),
+      );
+      expect(
+        TimetableLayout.calendarScrollOffsetForHour(23.5, viewportHeight: vp),
+        closeTo(TimetableLayout.calendarPlotHeight - vp, 0.001),
+      );
     });
   });
 }

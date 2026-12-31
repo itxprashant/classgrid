@@ -7,9 +7,18 @@ import '../theme/tokens.dart';
 
 /// Hour label + dashed gridline for the timetable left rail.
 class TimetableHourRail extends StatelessWidget {
-  const TimetableHourRail({super.key, required this.hour});
+  const TimetableHourRail({
+    super.key,
+    required this.hour,
+    this.solidLine = false,
+    this.showLabel = true,
+    this.labelTopOffset = -7,
+  });
 
   final int hour;
+  final bool solidLine;
+  final bool showLabel;
+  final double labelTopOffset;
 
   @override
   Widget build(BuildContext context) {
@@ -29,25 +38,28 @@ class TimetableHourRail extends StatelessWidget {
             right: 0,
             top: 0,
             height: 1,
-            child: CustomPaint(
-              painter: _DashedLinePainter(T.line),
-              size: const Size(double.infinity, 1),
-            ),
+            child: solidLine
+                ? ColoredBox(color: T.lineStrong)
+                : CustomPaint(
+                    painter: _DashedLinePainter(T.line),
+                    size: const Size(double.infinity, 1),
+                  ),
           ),
-          Positioned(
-            left: 0,
-            top: -7,
-            width: TimetableLayout.railWidth,
-            height: 14,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Text(
-                label,
-                textAlign: TextAlign.right,
-                style: AppText.mono(size: T.fs12, color: T.ink3, height: 1),
+          if (showLabel)
+            Positioned(
+              left: 0,
+              top: labelTopOffset,
+              width: TimetableLayout.railWidth,
+              height: 14,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Text(
+                  label,
+                  textAlign: TextAlign.right,
+                  style: AppText.mono(size: T.fs12, color: T.ink3, height: 1),
+                ),
               ),
             ),
-          ),
         ],
       ),
     );

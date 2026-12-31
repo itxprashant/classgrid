@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-24
+### Added
+- **24-hour calendar week view** — week view now spans `00:00–24:00` inside a scrollable grid with a sticky day/all-day header, quiet-hours shading (`00:00–07:00` and `22:00–24:00`), a solid `07:00` divider, and earlier/later jump pills when events are scrolled out of view
+
+### Changed
+- **Open on current time** — calendar week view now opens focused on the current time and preserves your scroll position when switching weeks
+
+### Fixed
+- **Late `at` events** — point-in-time events after 9 PM are no longer clamped to `21:00`
+
 ## [1.3.1] - 2026-12-21
 ### Added
 - **Editable lecture timing & venue** — edit lecture sessions (day, time, venue override) on any course in Plan, including Slot X and lecture-only courses, with a **Reset** option for official timings

@@ -38,14 +38,17 @@ String _shortHall(String loc) {
   return '${parts.first}+…';
 }
 
-/// Planner-style week grid over seven calendar dates. Mirrors web CalendarWeekGrid.
-class CalendarWeekGrid extends StatelessWidget {
+/// Planner-style 24-hour week grid over seven calendar dates (opens focused on now).
+/// Mirrors web CalendarWeekGrid.
+class CalendarWeekGrid extends StatefulWidget {
   const CalendarWeekGrid({
     super.key,
     required this.weekDates,
     required this.classesByDate,
     required this.eventsByDate,
     this.cancellationsByKey = const {},
+    this.initialScrollOffset,
+    this.onScrollOffsetChanged,
     required this.onDayTap,
     required this.onEventTap,
   });
@@ -54,6 +57,8 @@ class CalendarWeekGrid extends StatelessWidget {
   final Map<String, List<PlannerClass>> classesByDate;
   final Map<String, List<CalendarEvent>> eventsByDate;
   final Map<String, CancelledClass> cancellationsByKey;
+  final double? initialScrollOffset;
+  final ValueChanged<double>? onScrollOffsetChanged;
   final void Function(DateTime day) onDayTap;
   final void Function(CalendarEvent event, DateTime day) onEventTap;
 
@@ -69,10 +74,15 @@ class CalendarWeekGrid extends StatelessWidget {
     if (evt.schedule == 'at' && evt.time != null) {
       final h = int.parse(evt.time!.substring(0, 2));
       final m = evt.time!.substring(2);
-      final endH = h + 1 > 21 ? 21 : h + 1;
+      var endH = h + 1;
+      var endM = m;
+      if (endH >= TimetableLayout.calendarEndHour) {
+        endH = TimetableLayout.calendarEndHour;
+        endM = '00';
+      }
       return (
         start: evt.time!,
-        end: '${endH.toString().padLeft(2, '0')}$m',
+        end: '${endH.toString().padLeft(2, '0')}$endM',
         allDay: false,
       );
     }
@@ -98,17 +108,80 @@ class CalendarWeekGrid extends StatelessWidget {
       compact ? _weekdayLetter[colIdx] : _weekdayShort[colIdx];
 
   @override
+  State<CalendarWeekGrid> createState() => _CalendarWeekGridState();
+}
+
+class _CalendarWeekGridState extends State<CalendarWeekGrid> {
+  ScrollController? _scrollController;
+  double _scrollOffset = 0;
+  double _lastViewportHeight = 460;
+
+  double _viewportHeightFor(BuildContext context) {
+    final screenH = MediaQuery.sizeOf(context).height;
+    return (screenH * 0.58).clamp(380.0, 620.0);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_scrollController != null) return;
+    final viewportH = _viewportHeightFor(context);
+    _lastViewportHeight = viewportH;
+    final now = DateTime.now();
+    final nowHour = now.hour + now.minute / 60.0;
+    _scrollOffset = widget.initialScrollOffset ??
+        TimetableLayout.calendarScrollOffsetForHour(
+          nowHour,
+          viewportHeight: viewportH,
+        );
+    _scrollController = ScrollController(initialScrollOffset: _scrollOffset)
+      ..addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    final controller = _scrollController;
+    if (controller == null || !controller.hasClients) return;
+    final next = controller.offset;
+    widget.onScrollOffsetChanged?.call(next);
+    if ((next - _scrollOffset).abs() >= 6) {
+      setState(() => _scrollOffset = next);
+    }
+  }
+
+  void _scrollToHour(double targetHour) {
+    final controller = _scrollController;
+    if (controller == null || !controller.hasClients) return;
+    final max = controller.position.maxScrollExtent;
+    final target = (targetHour * TimetableLayout.calendarRowHeight)
+        .clamp(0.0, max);
+    controller.animateTo(
+      target,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  void dispose() {
+    _scrollController?.removeListener(_onScroll);
+    _scrollController?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     AppPaletteScope.watch(context);
     final todayKey = formatDateKey(DateTime.now());
     final columns = <_WeekColumn>[];
 
-    for (var colIdx = 0; colIdx < weekDates.length; colIdx++) {
-      final date = weekDates[colIdx];
+    for (var colIdx = 0; colIdx < widget.weekDates.length; colIdx++) {
+      final date = widget.weekDates[colIdx];
       final key = formatDateKey(date);
       final academic = getAcademicDay(date);
-      final classes = academic.hasClasses ? (classesByDate[key] ?? const []) : const <PlannerClass>[];
-      final events = eventsByDate[key] ?? const <CalendarEvent>[];
+      final classes = academic.hasClasses
+          ? (widget.classesByDate[key] ?? const [])
+          : const <PlannerClass>[];
+      final events = widget.eventsByDate[key] ?? const <CalendarEvent>[];
       final timed = <_TimedItem>[];
       final allDay = <CalendarEvent>[];
 
@@ -128,12 +201,12 @@ class CalendarWeekGrid extends StatelessWidget {
           start: s.start,
           end: s.end,
           location: s.location,
-          cancelled: cancellationsByKey.containsKey(matchKey),
+          cancelled: widget.cancellationsByKey.containsKey(matchKey),
         ));
       }
 
       for (final evt in events) {
-        final timing = _eventTiming(evt);
+        final timing = CalendarWeekGrid._eventTiming(evt);
         if (timing.allDay) {
           allDay.add(evt);
         } else {
@@ -157,12 +230,39 @@ class CalendarWeekGrid extends StatelessWidget {
         isToday: key == todayKey,
         timed: timed,
         allDay: allDay,
-        dow: _dowLabel(colIdx, false),
-        dowCompact: _dowLabel(colIdx, true),
+        dow: CalendarWeekGrid._dowLabel(colIdx, false),
+        dowCompact: CalendarWeekGrid._dowLabel(colIdx, true),
       ));
     }
 
-    final plotHeight = TimetableLayout.plotHeight;
+    const rowH = TimetableLayout.calendarRowHeight;
+    final plotHeight = TimetableLayout.calendarPlotHeight;
+    final viewportHeight = _viewportHeightFor(context);
+    _lastViewportHeight = viewportHeight;
+
+    final visibleTopHour = _scrollOffset / rowH;
+    final visibleBottomHour = (_scrollOffset + _lastViewportHeight) / rowH;
+    var earlyCount = 0;
+    String? earliestEarly;
+    var lateCount = 0;
+    String? earliestLate;
+    for (final col in columns) {
+      for (final item in col.timed) {
+        final startH = TimetableLayout.toDecimalHour(item.start);
+        final endH = TimetableLayout.toDecimalHour(item.end);
+        if (endH <= visibleTopHour + 0.1) {
+          earlyCount += 1;
+          if (earliestEarly == null || item.start.compareTo(earliestEarly) < 0) {
+            earliestEarly = item.start;
+          }
+        } else if (startH >= visibleBottomHour - 0.1) {
+          lateCount += 1;
+          if (earliestLate == null || item.start.compareTo(earliestLate) < 0) {
+            earliestLate = item.start;
+          }
+        }
+      }
+    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -170,10 +270,10 @@ class CalendarWeekGrid extends StatelessWidget {
         builder: (context, constraints) {
           final boardWidth = constraints.maxWidth;
           final colWidth =
-              (boardWidth - TimetableLayout.railWidth) / weekDates.length;
+              (boardWidth - TimetableLayout.railWidth) / widget.weekDates.length;
           final compact = colWidth < 56;
           final hasAnyHeadNote = columns.any(
-            (c) => (compact ? _compactHeadNote(c.academic) : c.headNote) != null,
+            (c) => (compact ? CalendarWeekGrid._compactHeadNote(c.academic) : c.headNote) != null,
           );
           final headHeight = compact
               ? (hasAnyHeadNote ? _headCompactNotes : _headCompact)
@@ -206,7 +306,7 @@ class CalendarWeekGrid extends StatelessWidget {
                           child: _DayHead(
                             column: col,
                             compact: compact,
-                            onDayTap: () => onDayTap(col.date),
+                            onDayTap: () => widget.onDayTap(col.date),
                           ),
                         ),
                     ],
@@ -224,7 +324,7 @@ class CalendarWeekGrid extends StatelessWidget {
                             child: Material(
                               color: T.paper2,
                               child: InkWell(
-                                onTap: () => onDayTap(col.date),
+                                onTap: () => widget.onDayTap(col.date),
                                 child: Container(
                                   padding: const EdgeInsets.all(4),
                                   decoration: BoxDecoration(
@@ -240,7 +340,7 @@ class CalendarWeekGrid extends StatelessWidget {
                                       for (final evt in col.allDay)
                                         _AllDayPill(
                                           event: evt,
-                                          onTap: () => onEventTap(evt, col.date),
+                                          onTap: () => widget.onEventTap(evt, col.date),
                                         ),
                                     ],
                                   ),
@@ -254,106 +354,230 @@ class CalendarWeekGrid extends StatelessWidget {
                 ],
                 Divider(height: 1, color: T.line),
                 SizedBox(
-                  height: plotHeight,
+                  height: viewportHeight,
                   width: double.infinity,
-                  child: LayoutBuilder(
-                    builder: (context, plotConstraints) {
-                      final dayAreaWidth =
-                          plotConstraints.maxWidth - TimetableLayout.railWidth;
-                      final colWidth = dayAreaWidth / 7;
-                      return Stack(
-                        fit: StackFit.expand,
-                        clipBehavior: Clip.none,
-                        children: [
-                          for (int h = TimetableLayout.startHour;
-                              h <= TimetableLayout.endHour;
-                              h++)
-                            Positioned(
-                              top: TimetableLayout.lineTopForHour(h),
-                              left: 0,
-                              right: 0,
-                              child: TimetableHourRail(hour: h),
-                            ),
-                          for (int i = 0; i < 7; i++)
-                            Positioned(
-                              top: 0,
-                              bottom: 0,
-                              left: TimetableLayout.railWidth + i * colWidth,
-                              child: Container(width: 1, color: T.line),
-                            ),
-                          for (final col in columns)
-                            Positioned(
-                              top: 0,
-                              bottom: 0,
-                              left: TimetableLayout.railWidth + col.colIdx * colWidth,
-                              width: colWidth,
-                              child: Material(
-                                color: Colors.transparent,
-                                child: InkWell(
-                                  onTap: () => onDayTap(col.date),
-                                ),
-                              ),
-                            ),
-                          for (final col in columns)
-                            for (final item in col.timed)
-                              _TimedBlock(
-                                item: item,
-                                colWidth: colWidth,
-                                compact: compact,
-                                // Events open the form; class blocks open the day sheet
-                                // (same as tapping empty space in the column).
-                                onTap: item.event != null
-                                    ? () => onEventTap(item.event!, col.date)
-                                    : () => onDayTap(col.date),
-                              ),
-                          _NowLine(
-                            todayColIdx: columns
-                                .where((c) => c.isToday)
-                                .map((c) => c.colIdx)
-                                .firstOrNull,
-                            colWidth: colWidth,
-                          ),
-                          if (!hasAnyTimed && !hasAnyAllDay)
-                            Positioned.fill(
-                              child: IgnorePointer(
-                                child: Center(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(24),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          'NOTHING THIS WEEK',
-                                          style: AppText.mono(
-                                            size: T.fs12,
-                                            color: T.ink3,
-                                            letterSpacing: 1,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          'Tap a day column or + to add an event.',
-                                          style: AppText.sans(
-                                            size: T.fs13,
-                                            color: T.ink3,
-                                          ),
-                                          textAlign: TextAlign.center,
-                                        ),
-                                      ],
+                  child: Stack(
+                    children: [
+                      SingleChildScrollView(
+                        controller: _scrollController,
+                        child: SizedBox(
+                          height: plotHeight,
+                          width: double.infinity,
+                          child: LayoutBuilder(
+                            builder: (context, plotConstraints) {
+                              final dayAreaWidth =
+                                  plotConstraints.maxWidth - TimetableLayout.railWidth;
+                              final colWidth = dayAreaWidth / 7;
+                              return Stack(
+                                fit: StackFit.expand,
+                                clipBehavior: Clip.none,
+                                children: [
+                                  // Quiet-hours tint: 00:00–07:00
+                                  Positioned(
+                                    top: 0,
+                                    left: 0,
+                                    right: 0,
+                                    height: TimetableLayout.calendarFocusHour * rowH,
+                                    child: IgnorePointer(
+                                      child: ColoredBox(
+                                        color: T.surfaceSunk.withValues(alpha: 0.7),
+                                      ),
                                     ),
                                   ),
-                                ),
+                                  // Quiet-hours tint: 22:00–24:00
+                                  Positioned(
+                                    top: TimetableLayout.calendarLateQuietHour * rowH,
+                                    left: 0,
+                                    right: 0,
+                                    height: (TimetableLayout.calendarEndHour -
+                                            TimetableLayout.calendarLateQuietHour) *
+                                        rowH,
+                                    child: IgnorePointer(
+                                      child: ColoredBox(
+                                        color: T.surfaceSunk.withValues(alpha: 0.7),
+                                      ),
+                                    ),
+                                  ),
+                                  for (int h = TimetableLayout.calendarStartHour;
+                                      h <= TimetableLayout.calendarEndHour;
+                                      h++)
+                                    Positioned(
+                                      top: TimetableLayout.lineTopForHour(
+                                        h,
+                                        baseStartHour: TimetableLayout.calendarStartHour,
+                                        cellHeight: rowH,
+                                      ),
+                                      left: 0,
+                                      right: 0,
+                                      child: TimetableHourRail(
+                                        hour: h,
+                                        solidLine: h == TimetableLayout.calendarFocusHour,
+                                        showLabel: h < TimetableLayout.calendarEndHour,
+                                        labelTopOffset:
+                                            h == TimetableLayout.calendarStartHour ? 2 : -7,
+                                      ),
+                                    ),
+                                  for (int i = 0; i < 7; i++)
+                                    Positioned(
+                                      top: 0,
+                                      bottom: 0,
+                                      left: TimetableLayout.railWidth + i * colWidth,
+                                      child: Container(width: 1, color: T.line),
+                                    ),
+                                  for (final col in columns)
+                                    Positioned(
+                                      top: 0,
+                                      bottom: 0,
+                                      left: TimetableLayout.railWidth + col.colIdx * colWidth,
+                                      width: colWidth,
+                                      child: Material(
+                                        color: Colors.transparent,
+                                        child: InkWell(
+                                          onTap: () => widget.onDayTap(col.date),
+                                        ),
+                                      ),
+                                    ),
+                                  for (final col in columns)
+                                    for (final item in col.timed)
+                                      _TimedBlock(
+                                        item: item,
+                                        colWidth: colWidth,
+                                        compact: compact,
+                                        // Events open the form; class blocks open the day sheet
+                                        // (same as tapping empty space in the column).
+                                        onTap: item.event != null
+                                            ? () => widget.onEventTap(item.event!, col.date)
+                                            : () => widget.onDayTap(col.date),
+                                      ),
+                                  _NowLine(
+                                    todayColIdx: columns
+                                        .where((c) => c.isToday)
+                                        .map((c) => c.colIdx)
+                                        .firstOrNull,
+                                    colWidth: colWidth,
+                                  ),
+                                  if (!hasAnyTimed && !hasAnyAllDay)
+                                    Positioned(
+                                      top: TimetableLayout.calendarFocusHour * rowH,
+                                      left: TimetableLayout.railWidth,
+                                      right: 0,
+                                      height: (viewportHeight * 0.85)
+                                          .clamp(220.0, 420.0),
+                                      child: IgnorePointer(
+                                        child: Center(
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(24),
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  'NOTHING THIS WEEK',
+                                                  style: AppText.mono(
+                                                    size: T.fs12,
+                                                    color: T.ink3,
+                                                    letterSpacing: 1,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Text(
+                                                  'Tap a day column or + to add an event.',
+                                                  style: AppText.sans(
+                                                    size: T.fs13,
+                                                    color: T.ink3,
+                                                  ),
+                                                  textAlign: TextAlign.center,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      if (earlyCount > 0 && earliestEarly != null)
+                        Positioned(
+                          top: 8,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: _JumpPill(
+                              label:
+                                  '↑ $earlyCount earlier · ${CalendarWeekGrid._formatTime(earliestEarly)}',
+                              onTap: () => _scrollToHour(
+                                (TimetableLayout.toDecimalHour(earliestEarly!) - 0.35)
+                                    .clamp(0.0, 24.0),
                               ),
                             ),
-                        ],
-                      );
-                    },
+                          ),
+                        ),
+                      if (lateCount > 0 && earliestLate != null)
+                        Positioned(
+                          bottom: 8,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: _JumpPill(
+                              label:
+                                  '↓ $lateCount later · ${CalendarWeekGrid._formatTime(earliestLate)}',
+                              onTap: () {
+                                final visibleHours = (_lastViewportHeight / rowH)
+                                    .clamp(2.0, 24.0);
+                                _scrollToHour(
+                                  (TimetableLayout.toDecimalHour(earliestLate!) -
+                                          visibleHours +
+                                          1.5)
+                                      .clamp(0.0, 24.0),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ],
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _JumpPill extends StatelessWidget {
+  const _JumpPill({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    AppPaletteScope.watch(context);
+    return Material(
+      color: T.surface,
+      elevation: 3,
+      shadowColor: T.shadowCard,
+      shape: StadiumBorder(side: BorderSide(color: T.accentEdge)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: Text(
+            label,
+            style: AppText.mono(
+              size: 11,
+              color: T.accentInk,
+              weight: FontWeight.w500,
+              height: 1.1,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -657,9 +881,16 @@ class _TimedBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     AppPaletteScope.watch(context);
     final span = TimetableLayout.durationHours(item.start, item.end);
-    final top = TimetableLayout.blockTop(item.start);
-    final height = TimetableLayout.blockHeight(item.start, item.end)
-        .clamp(compact ? 16.0 : 20.0, TimetableLayout.plotHeight);
+    final top = TimetableLayout.blockTop(
+      item.start,
+      baseStartHour: TimetableLayout.calendarStartHour,
+      cellHeight: TimetableLayout.calendarRowHeight,
+    );
+    final height = TimetableLayout.blockHeight(
+      item.start,
+      item.end,
+      cellHeight: TimetableLayout.calendarRowHeight,
+    ).clamp(compact ? 16.0 : 20.0, TimetableLayout.calendarPlotHeight);
     // Match planner/web: only shorten blocks by session length, not column width.
     final blockCompact = span < 0.75;
     final left = TimetableLayout.railWidth +
@@ -873,13 +1104,14 @@ class _NowLineState extends State<_NowLine> with SingleTickerProviderStateMixin 
     final colIdx = widget.todayColIdx;
     if (colIdx == null) return const SizedBox.shrink();
 
-    final offset = (_now.hour - TimetableLayout.startHour) + _now.minute / 60.0;
-    if (offset < 0 || offset > TimetableLayout.hourCount) {
+    final offset =
+        (_now.hour - TimetableLayout.calendarStartHour) + _now.minute / 60.0;
+    if (offset < 0 || offset > TimetableLayout.calendarHourCount) {
       return const SizedBox.shrink();
     }
 
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final top = offset * TimetableLayout.rowHeight;
+    final top = offset * TimetableLayout.calendarRowHeight;
     final left = TimetableLayout.railWidth + colIdx * widget.colWidth;
     final width = widget.colWidth;
 

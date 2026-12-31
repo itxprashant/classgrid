@@ -1,20 +1,84 @@
-/* Calendar week view — planner-style grid over seven calendar dates */
+/* Calendar week view — 24-hour scrollable grid over seven calendar dates */
+
+.tt-cal-shell {
+    position: relative;
+}
+
+.tt-scroll--cal-week {
+    max-height: clamp(460px, calc(100vh - 210px), 780px);
+    overflow-x: auto;
+    overflow-y: auto;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+    scrollbar-gutter: stable;
+}
+
+.tt-cal-jump {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 35;
+    appearance: none;
+    border: 1px solid var(--accent-edge);
+    background: var(--surface);
+    color: var(--accent-ink);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: var(--shadow-pop);
+    transition: background var(--t-fast), border-color var(--t-fast), transform var(--t-fast);
+}
+
+.tt-cal-jump:hover {
+    background: var(--accent-tint);
+}
+
+.tt-cal-jump:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--accent), var(--shadow-pop);
+}
+
+.tt-cal-jump--bottom {
+    bottom: 10px;
+}
 
 .tt--cal-week {
     --tt-cols: 7;
     --tt-min-board: 840px;
     --tt-head: 56px;
+    --tt-row: 56px;
+    --tt-rows: 24;
     display: grid;
     grid-template-columns: var(--tt-hour-col) minmax(var(--tt-min-board), 1fr);
     grid-template-rows: auto minmax(0, 1fr);
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
 }
 
 .tt--cal-week.tt--cal-week-has-notes {
     --tt-head: 72px;
 }
 
-.tt--cal-week.tt--cal-week-has-allday {
-    grid-template-rows: auto auto minmax(0, 1fr);
+.tt__cal-sticky-head {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: var(--tt-hour-col) minmax(var(--tt-min-board), 1fr);
+    background: var(--paper-2);
 }
 
 .tt--cal-week .tt__cal-corner {
@@ -42,24 +106,55 @@
     grid-row: 2;
 }
 
-.tt--cal-week:not(.tt--cal-week-has-allday) .tt__cal-hours,
-.tt--cal-week:not(.tt--cal-week-has-allday) .tt__cal-plot {
-    grid-row: 2;
-}
-
-.tt--cal-week-has-allday .tt__cal-hours,
-.tt--cal-week-has-allday .tt__cal-plot {
-    grid-row: 3;
-}
-
 .tt--cal-week .tt__cal-hours {
     grid-column: 1;
+    grid-row: 2;
     min-height: calc(var(--tt-row) * var(--tt-rows));
     height: auto;
 }
 
 .tt--cal-week .tt__cal-plot {
     grid-column: 2;
+    grid-row: 2;
+}
+
+.tt--cal-week .tt__hour--first span {
+    top: 3px;
+    transform: none;
+}
+
+.tt--cal-week .tt__hour--quiet {
+    background: color-mix(in oklch, var(--surface-sunk) 72%, transparent);
+}
+
+.tt__quiet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    pointer-events: none;
+    z-index: 0;
+    background: color-mix(in oklch, var(--surface-sunk) 72%, transparent);
+}
+
+.tt--cal-week .tt__lines,
+.tt--cal-week .tt__cols {
+    z-index: 1;
+}
+
+.tt--cal-week .tt__hline--day-start {
+    border-top: 1px solid var(--line-strong);
+}
+
+.tt__empty--cal-week {
+    top: calc(var(--tt-row) * 7);
+    bottom: auto;
+    height: calc(var(--tt-row) * 8);
+    pointer-events: none;
+    z-index: 3;
+}
+
+.tt--cal-week .tt__col-tap {
+    z-index: 2;
 }
 
 .tt--cal-week .tt__days {

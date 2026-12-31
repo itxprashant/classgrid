@@ -1,11 +1,15 @@
-import React, { useEffect, useMemo, useState, memo } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo } from 'react';
 import { getAcademicDay, formatDateKey } from '../../utils/semesterSchedule';
 import { formatEventSchedule } from '../../utils/calendarEvents';
 import '../Timetable/Timetable.css';
 import './CalendarWeekGrid.css';
 
-const HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
-const START_HOUR = 7;
+const START_HOUR = 0;
+const END_HOUR = 24;
+const FOCUS_HOUR = 7;
+const LATE_QUIET_HOUR = 22;
+const ROW_HEIGHT = 56;
+const HOURS = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
 const COLS = 7;
 
 function useNow() {
@@ -95,6 +99,12 @@ function colWidth() {
     return `calc(100% / ${COLS} - (2 * var(--tt-block-inset)))`;
 }
 
+function toDecimalHour(t) {
+    const h = parseInt(t.substring(0, 2), 10);
+    const m = parseInt(t.substring(2, 4), 10);
+    return h + m / 60;
+}
+
 function eventTiming(evt) {
     if (evt.schedule === 'timed' && evt.start && evt.end) {
         return { start: evt.start, end: evt.end, allDay: false };
@@ -102,10 +112,15 @@ function eventTiming(evt) {
     if (evt.schedule === 'at' && evt.time) {
         const h = parseInt(evt.time.slice(0, 2), 10);
         const m = evt.time.slice(2, 4);
-        const endH = Math.min(h + 1, 21);
+        let endH = h + 1;
+        let endM = m;
+        if (endH >= END_HOUR) {
+            endH = END_HOUR;
+            endM = '00';
+        }
         return {
             start: evt.time,
-            end: `${String(endH).padStart(2, '0')}${m}`,
+            end: `${String(endH).padStart(2, '0')}${endM}`,
             allDay: false,
         };
     }
@@ -227,6 +242,70 @@ function CalendarWeekGrid({
     openEdit,
 }) {
     const now = useNow();
+    const scrollRef = useRef(null);
+    const stickyHeadRef = useRef(null);
+    const didInitialScrollRef = useRef(false);
+    // Keep initial viewport state aligned with current time before layout measurement.
+    const [viewport, setViewport] = useState(() => {
+        const initialNow = new Date();
+        const initialNowHour = initialNow.getHours() + initialNow.getMinutes() / 60;
+        const initialViewportHeight = 600;
+        const initialHeadHeight = 56;
+        const initialVisibleHours = (initialViewportHeight - initialHeadHeight) / ROW_HEIGHT;
+        const initialTargetHour = Math.max(
+            0,
+            Math.min(END_HOUR - initialVisibleHours, initialNowHour - initialVisibleHours * 0.35),
+        );
+        return {
+            scrollTop: initialTargetHour * ROW_HEIGHT,
+            clientHeight: initialViewportHeight,
+            headHeight: initialHeadHeight,
+        };
+    });
+
+    const syncViewport = useCallback(() => {
+        const el = scrollRef.current;
+        if (!el) return;
+        const headHeight = stickyHeadRef.current ? stickyHeadRef.current.offsetHeight : 56;
+        setViewport((prev) => {
+            if (
+                prev.scrollTop === el.scrollTop &&
+                prev.clientHeight === el.clientHeight &&
+                prev.headHeight === headHeight
+            ) {
+                return prev;
+            }
+            return {
+                scrollTop: el.scrollTop,
+                clientHeight: el.clientHeight,
+                headHeight,
+            };
+        });
+    }, []);
+
+    useLayoutEffect(() => {
+        const el = scrollRef.current;
+        if (!el || didInitialScrollRef.current) return;
+        didInitialScrollRef.current = true;
+        const headHeight = stickyHeadRef.current ? stickyHeadRef.current.offsetHeight : 56;
+        const visibleHeight = Math.max(0, el.clientHeight - headHeight);
+        const visibleHours = visibleHeight / ROW_HEIGHT;
+        const current = new Date();
+        const nowHour = current.getHours() + current.getMinutes() / 60;
+        const targetHour = Math.max(
+            0,
+            Math.min(END_HOUR - visibleHours, nowHour - visibleHours * 0.35),
+        );
+        el.scrollTop = Math.max(0, targetHour * ROW_HEIGHT);
+        syncViewport();
+    }, [syncViewport]);
+
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (!el) return undefined;
+        window.addEventListener('resize', syncViewport);
+        return () => window.removeEventListener('resize', syncViewport);
+    }, [syncViewport]);
 
     const columns = useMemo(
         () =>
@@ -354,6 +433,57 @@ function CalendarWeekGrid({
     const hasAnyAllDay = columns.some((c) => c.allDay.length > 0);
     const hasAnyHeadNote = columns.some((c) => c.headNote);
 
+    useLayoutEffect(() => {
+        syncViewport();
+    }, [hasAnyAllDay, hasAnyHeadNote, syncViewport]);
+
+    const offscreen = useMemo(() => {
+        const visibleTopHour = viewport.scrollTop / ROW_HEIGHT;
+        const visibleBottomHour =
+            (viewport.scrollTop + Math.max(0, viewport.clientHeight - viewport.headHeight)) /
+            ROW_HEIGHT;
+        let earlyCount = 0;
+        let earliest = null;
+        let lateCount = 0;
+        let earliestLate = null;
+
+        for (const col of columns) {
+            for (const item of col.timed) {
+                const startH = toDecimalHour(item.start);
+                const endH = toDecimalHour(item.end);
+                if (endH <= visibleTopHour + 0.1) {
+                    earlyCount += 1;
+                    if (!earliest || item.start < earliest) earliest = item.start;
+                } else if (startH >= visibleBottomHour - 0.1) {
+                    lateCount += 1;
+                    if (!earliestLate || item.start < earliestLate) earliestLate = item.start;
+                }
+            }
+        }
+        return { earlyCount, earliest, lateCount, earliestLate };
+    }, [columns, viewport]);
+
+    const scrollToTime = useCallback((hhmm) => {
+        const el = scrollRef.current;
+        if (!el) return;
+        const targetHour = Math.max(0, toDecimalHour(hhmm) - 0.35);
+        el.scrollTo({ top: targetHour * ROW_HEIGHT, behavior: 'smooth' });
+    }, []);
+
+    const scrollToLate = useCallback(() => {
+        const el = scrollRef.current;
+        if (!el || !offscreen.earliestLate) return;
+        const visibleHours = Math.max(
+            2,
+            (el.clientHeight - (stickyHeadRef.current?.offsetHeight || 56)) / ROW_HEIGHT,
+        );
+        const targetHour = Math.max(
+            0,
+            toDecimalHour(offscreen.earliestLate) - visibleHours + 1.5,
+        );
+        el.scrollTo({ top: targetHour * ROW_HEIGHT, behavior: 'smooth' });
+    }, [offscreen.earliestLate]);
+
     const nowLine = useMemo(() => {
         const todayCol = columns.find((c) => c.isToday);
         if (!todayCol) return null;
@@ -371,158 +501,209 @@ function CalendarWeekGrid({
     }, [columns, now]);
 
     return (
-        <div className="tt-scroll">
+        <div className="tt-cal-shell">
+            {offscreen.earlyCount > 0 && (
+                <button
+                    type="button"
+                    className="tt-cal-jump tt-cal-jump--top"
+                    style={{ top: viewport.headHeight + 8 }}
+                    onClick={() => scrollToTime(offscreen.earliest)}
+                >
+                    ↑ {offscreen.earlyCount} earlier · {formatTime(offscreen.earliest)}
+                </button>
+            )}
             <div
-                className={
-                    'tt tt--cal-week' +
-                    (hasAnyHeadNote ? ' tt--cal-week-has-notes' : '') +
-                    (hasAnyAllDay ? ' tt--cal-week-has-allday' : '')
-                }
+                ref={scrollRef}
+                className="tt-scroll tt-scroll--cal-week"
+                onScroll={syncViewport}
             >
-                <div className="tt__hour-pad tt__hour-pad--cal tt__cal-corner" aria-hidden="true" />
+                <div
+                    className={
+                        'tt tt--cal-week' +
+                        (hasAnyHeadNote ? ' tt--cal-week-has-notes' : '') +
+                        (hasAnyAllDay ? ' tt--cal-week-has-allday' : '')
+                    }
+                >
+                    <div ref={stickyHeadRef} className="tt__cal-sticky-head">
+                        <div className="tt__hour-pad tt__hour-pad--cal tt__cal-corner" aria-hidden="true" />
 
-                <div className="tt__days tt__cal-days">
-                        {columns.map((col) => {
-                            const headClass =
-                                'tt__day-head tt__day-head--cal' +
-                                (col.isToday ? ' is-today' : '') +
-                                (col.isWeekend ? ' is-weekend' : '') +
-                                (col.academic.type === 'holiday' ? ' is-holiday' : '') +
-                                (col.isExamBreak ? ' is-exam' : '') +
-                                (col.academic.type === 'break' && !col.isExamBreak
-                                    ? ' is-break'
-                                    : '') +
-                                (col.academic.type === 'swapped' ? ' is-swap' : '');
+                        <div className="tt__days tt__cal-days">
+                                {columns.map((col) => {
+                                    const headClass =
+                                        'tt__day-head tt__day-head--cal' +
+                                        (col.isToday ? ' is-today' : '') +
+                                        (col.isWeekend ? ' is-weekend' : '') +
+                                        (col.academic.type === 'holiday' ? ' is-holiday' : '') +
+                                        (col.isExamBreak ? ' is-exam' : '') +
+                                        (col.academic.type === 'break' && !col.isExamBreak
+                                            ? ' is-break'
+                                            : '') +
+                                        (col.academic.type === 'swapped' ? ' is-swap' : '');
 
-                            const headTitle =
-                                col.academic.type !== 'normal'
-                                    ? col.academic.type === 'swapped'
-                                        ? `${col.academic.weekday} runs as ${col.academic.effectiveDay} timetable`
-                                        : col.academic.name
-                                    : undefined;
+                                    const headTitle =
+                                        col.academic.type !== 'normal'
+                                            ? col.academic.type === 'swapped'
+                                                ? `${col.academic.weekday} runs as ${col.academic.effectiveDay} timetable`
+                                                : col.academic.name
+                                            : undefined;
 
-                            return (
-                                <div
-                                    key={col.key}
-                                    className={headClass}
-                                    title={headTitle}
-                                >
-                                    <div className="tt__day-head-top">
-                                        <button
-                                            type="button"
-                                            className="tt__day-head-btn"
-                                            data-cal-day={col.key}
-                                            onClick={() => openDayView(col.key, col.date)}
-                                            aria-label={`View ${fmtFull(col.date)}`}
-                                        >
-                                            <span className="tt__day-abbr">{col.dow}</span>
-                                            <span className="tt__day-date tnum">{col.date.getDate()}</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="tt__day-add"
-                                            data-cal-day={col.key}
-                                            onClick={() => openDayView(col.key, col.date)}
-                                            aria-label={`Add event on ${fmtFull(col.date)}`}
-                                        >
-                                            +
-                                        </button>
-                                    </div>
-                                    {col.headNote ? (
+                                    return (
                                         <div
-                                            className={
-                                                'tt__day-note tt__day-note--' + col.headNote.variant
-                                            }
-                                            title={col.headNote.text}
+                                            key={col.key}
+                                            className={headClass}
+                                            title={headTitle}
                                         >
-                                            {col.headNote.text}
+                                            <div className="tt__day-head-top">
+                                                <button
+                                                    type="button"
+                                                    className="tt__day-head-btn"
+                                                    data-cal-day={col.key}
+                                                    onClick={() => openDayView(col.key, col.date)}
+                                                    aria-label={`View ${fmtFull(col.date)}`}
+                                                >
+                                                    <span className="tt__day-abbr">{col.dow}</span>
+                                                    <span className="tt__day-date tnum">{col.date.getDate()}</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="tt__day-add"
+                                                    data-cal-day={col.key}
+                                                    onClick={() => openDayView(col.key, col.date)}
+                                                    aria-label={`Add event on ${fmtFull(col.date)}`}
+                                                >
+                                                    +
+                                                </button>
+                                            </div>
+                                            {col.headNote ? (
+                                                <div
+                                                    className={
+                                                        'tt__day-note tt__day-note--' + col.headNote.variant
+                                                    }
+                                                    title={col.headNote.text}
+                                                >
+                                                    {col.headNote.text}
+                                                </div>
+                                            ) : null}
                                         </div>
-                                    ) : null}
-                                </div>
-                            );
-                        })}
-                </div>
+                                    );
+                                })}
+                        </div>
 
-                {hasAnyAllDay && (
-                    <>
-                        <div className="tt__allday-pad" aria-hidden="true" />
-                        <div className="tt__allday" aria-label="All-day events">
-                            {columns.map((col) => (
-                                <div key={col.key} className="tt__allday-col">
-                                    {col.allDay.map(({ evt, onClick }) => (
-                                        <AllDayPill key={evt.id} evt={evt} onClick={onClick} />
+                        {hasAnyAllDay && (
+                            <>
+                                <div className="tt__allday-pad" aria-hidden="true" />
+                                <div className="tt__allday" aria-label="All-day events">
+                                    {columns.map((col) => (
+                                        <div key={col.key} className="tt__allday-col">
+                                            {col.allDay.map(({ evt, onClick }) => (
+                                                <AllDayPill key={evt.id} evt={evt} onClick={onClick} />
+                                            ))}
+                                        </div>
                                     ))}
                                 </div>
-                            ))}
-                        </div>
-                    </>
-                )}
-
-                <div className="tt__hours tt__cal-hours">
-                    {HOURS.map((h) => (
-                        <div key={h} className="tt__hour">
-                            <span>{formatHour(h)}</span>
-                        </div>
-                    ))}
-                </div>
-
-                <div className="tt__plot tt__cal-plot">
-                        <div className="tt__lines" aria-hidden="true">
-                            {HOURS.map((h, i) => (
-                                <div
-                                    key={h}
-                                    className={'tt__hline' + (i === 0 ? ' tt__hline--first' : '')}
-                                />
-                            ))}
-                        </div>
-                        <div className="tt__cols" aria-hidden="true">
-                            {columns.map((col) => (
-                                <div key={col.key} className="tt__col" />
-                            ))}
-                        </div>
-
-                        {columns.map((col) => (
-                                <button
-                                    key={`tap-${col.key}`}
-                                    type="button"
-                                    className="tt__col-tap"
-                                    data-cal-day={col.key}
-                                    style={{ left: colLeft(col.colIdx), width: `calc(100% / ${COLS})` }}
-                                    onClick={() => openDayView(col.key, col.date)}
-                                    aria-label={`View ${fmtFull(col.date)}`}
-                                />
-                        ))}
-
-                        {columns.flatMap((col) =>
-                            col.timed.map((item) => (
-                                <WeekBlock key={item.id} item={item} />
-                            ))
+                            </>
                         )}
+                    </div>
 
-                        {nowLine && (
+                    <div className="tt__hours tt__cal-hours">
+                        {HOURS.map((h) => (
                             <div
-                                className="tt__now"
+                                key={h}
+                                className={
+                                    'tt__hour' +
+                                    (h === START_HOUR ? ' tt__hour--first' : '') +
+                                    (h < FOCUS_HOUR || h >= LATE_QUIET_HOUR ? ' tt__hour--quiet' : '')
+                                }
+                            >
+                                <span>{formatHour(h)}</span>
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="tt__plot tt__cal-plot">
+                            <div
+                                className="tt__quiet tt__quiet--early"
+                                style={{ top: 0, height: rowMultiple(FOCUS_HOUR) }}
+                                aria-hidden="true"
+                            />
+                            <div
+                                className="tt__quiet tt__quiet--late"
                                 style={{
-                                    top: rowMultiple(nowLine.offset),
-                                    left: colLeft(nowLine.colIdx),
-                                    width: `calc(100% / ${COLS})`,
+                                    top: rowMultiple(LATE_QUIET_HOUR),
+                                    height: rowMultiple(END_HOUR - LATE_QUIET_HOUR),
                                 }}
                                 aria-hidden="true"
-                                title={nowLine.label}
-                            >
-                                <span className="tt__now-dot" />
-                                <span className="tt__now-line" />
+                            />
+                            <div className="tt__lines" aria-hidden="true">
+                                {HOURS.map((h, i) => (
+                                    <div
+                                        key={h}
+                                        className={
+                                            'tt__hline' +
+                                            (i === 0 ? ' tt__hline--first' : '') +
+                                            (h === FOCUS_HOUR ? ' tt__hline--day-start' : '')
+                                        }
+                                    />
+                                ))}
                             </div>
-                        )}
+                            <div className="tt__cols" aria-hidden="true">
+                                {columns.map((col) => (
+                                    <div key={col.key} className="tt__col" />
+                                ))}
+                            </div>
 
-                        {!hasAnyTimed && !hasAnyAllDay && (
-                            <div className="tt__empty">
-                                <div className="eyebrow">Nothing this week</div>
-                                <p>Click a day header or + to add an event.</p>
-                            </div>
-                        )}
+                            {columns.map((col) => (
+                                    <button
+                                        key={`tap-${col.key}`}
+                                        type="button"
+                                        className="tt__col-tap"
+                                        data-cal-day={col.key}
+                                        style={{ left: colLeft(col.colIdx), width: `calc(100% / ${COLS})` }}
+                                        onClick={() => openDayView(col.key, col.date)}
+                                        aria-label={`View ${fmtFull(col.date)}`}
+                                    />
+                            ))}
+
+                            {columns.flatMap((col) =>
+                                col.timed.map((item) => (
+                                    <WeekBlock key={item.id} item={item} />
+                                ))
+                            )}
+
+                            {nowLine && (
+                                <div
+                                    className="tt__now"
+                                    style={{
+                                        top: rowMultiple(nowLine.offset),
+                                        left: colLeft(nowLine.colIdx),
+                                        width: `calc(100% / ${COLS})`,
+                                    }}
+                                    aria-hidden="true"
+                                    title={nowLine.label}
+                                >
+                                    <span className="tt__now-dot" />
+                                    <span className="tt__now-line" />
+                                </div>
+                            )}
+
+                            {!hasAnyTimed && !hasAnyAllDay && (
+                                <div className="tt__empty tt__empty--cal-week">
+                                    <div className="eyebrow">Nothing this week</div>
+                                    <p>Click a day header or + to add an event.</p>
+                                </div>
+                            )}
+                    </div>
                 </div>
             </div>
+            {offscreen.lateCount > 0 && (
+                <button
+                    type="button"
+                    className="tt-cal-jump tt-cal-jump--bottom"
+                    onClick={scrollToLate}
+                >
+                    ↓ {offscreen.lateCount} later · {formatTime(offscreen.earliestLate)}
+                </button>
+            )}
         </div>
     );
 }
