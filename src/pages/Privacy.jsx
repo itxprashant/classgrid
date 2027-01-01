@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import './Privacy.css';
 
-const LAST_UPDATED = '4 November 2026';
+const LAST_UPDATED = '1 January 2027';
 const CONTACT_EMAIL = 'prashant@devclub.in';
 
 export default function Privacy() {
@@ -65,7 +65,7 @@ export default function Privacy() {
                         </thead>
                         <tbody>
                             <tr>
-                                <td>Your plan, personal events, attendance, reminder settings</td>
+                                <td>Personal events, attendance, reminder settings</td>
                                 <td>Only you</td>
                             </tr>
                             <tr>
@@ -73,7 +73,7 @@ export default function Privacy() {
                                 <td>Everyone using ClassGrid (author name shown)</td>
                             </tr>
                             <tr>
-                                <td>Student and professor directories, course rosters</td>
+                                <td>Student and professor directories, course rosters, saved tutorial/lab timings</td>
                                 <td>Signed-in IITD users only</td>
                             </tr>
                             <tr>

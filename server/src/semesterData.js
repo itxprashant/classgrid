@@ -670,8 +670,30 @@ async function getStudentOfferings(kerberos) {
         [normalized],
     );
 
+    const { rows: planRows } = await query(
+        `SELECT timetable_data FROM user_plans WHERE kerberos = $1`,
+        [normalized],
+    );
+
     const offerings = offeringRows.map(mapOfferingRow);
     const meta = kerberosMeta(normalized);
+    const activeCodes = new Set(offerings.filter((o) => o.isActive).map((o) => o.courseCode));
+    const rawTimetable = planRows[0]?.timetable_data;
+    const savedTimetable = {};
+    if (rawTimetable && typeof rawTimetable === 'object' && !Array.isArray(rawTimetable)) {
+        for (const [code, entry] of Object.entries(rawTimetable)) {
+            if (!activeCodes.has(code) || !entry || typeof entry !== 'object') continue;
+            const filterSessions = (arr) => (Array.isArray(arr)
+                ? arr.filter((s) => s && typeof s === 'object' && s.day && s.start && s.end)
+                : null);
+            const lecture = filterSessions(entry.lecture);
+            const tutorial = filterSessions(entry.tutorial);
+            const lab = filterSessions(entry.lab);
+            if (lecture || tutorial || lab) {
+                savedTimetable[code] = { lecture, tutorial, lab };
+            }
+        }
+    }
 
     return {
         student: {
@@ -682,6 +704,7 @@ async function getStudentOfferings(kerberos) {
             entryYear: meta.entryYear,
         },
         offerings,
+        savedTimetable: Object.keys(savedTimetable).length > 0 ? savedTimetable : null,
     };
 }
 

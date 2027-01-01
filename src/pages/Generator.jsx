@@ -127,6 +127,7 @@ export default function Generator() {
         error: null,
         needsLogin: false,
         student: null,
+        hasSavedTimetable: false,
         selectedCourses: [],
         timetableData: {},
     });
@@ -153,50 +154,31 @@ export default function Generator() {
     // Kept separate from selectedCourses/timetableData so it never mutates
     // localStorage or the signed-in user's saved DB plan.
     useEffect(() => {
+        const emptyPreview = {
+            loading: false,
+            error: null,
+            needsLogin: false,
+            student: null,
+            hasSavedTimetable: false,
+            selectedCourses: [],
+            timetableData: {},
+        };
         if (!previewKerberos) {
-            setPreviewState({
-                loading: false,
-                error: null,
-                needsLogin: false,
-                student: null,
-                selectedCourses: [],
-                timetableData: {},
-            });
+            setPreviewState(emptyPreview);
             return undefined;
         }
         if (authLoading) return undefined;
         if (!isStudentKerberos(previewKerberos)) {
-            setPreviewState({
-                loading: false,
-                error: 'Invalid student kerberos id.',
-                needsLogin: false,
-                student: null,
-                selectedCourses: [],
-                timetableData: {},
-            });
+            setPreviewState({ ...emptyPreview, error: 'Invalid student kerberos id.' });
             return undefined;
         }
         if (!user) {
-            setPreviewState({
-                loading: false,
-                error: null,
-                needsLogin: true,
-                student: null,
-                selectedCourses: [],
-                timetableData: {},
-            });
+            setPreviewState({ ...emptyPreview, needsLogin: true });
             return undefined;
         }
 
         let cancelled = false;
-        setPreviewState({
-            loading: true,
-            error: null,
-            needsLogin: false,
-            student: null,
-            selectedCourses: [],
-            timetableData: {},
-        });
+        setPreviewState({ ...emptyPreview, loading: true });
 
         fetchStudentOfferings(previewKerberos)
             .then((payload) => {
@@ -206,6 +188,14 @@ export default function Generator() {
                 const previewTimetable = {};
                 const seen = new Set();
 
+                const savedTimetable =
+                    payload?.savedTimetable && typeof payload.savedTimetable === 'object'
+                        ? payload.savedTimetable
+                        : null;
+                const hasSavedTimetable = Boolean(
+                    savedTimetable && Object.keys(savedTimetable).length > 0,
+                );
+
                 activeOfferings.forEach((o) => {
                     const code = o.courseCode;
                     if (!code || seen.has(code)) return;
@@ -214,11 +204,21 @@ export default function Generator() {
                         catalogCourses.find((c) => c.courseCode === code) || offeringToCourse(o);
                     if (!course) return;
                     const creditParts = (course.creditStructure || '0-0-0').split('-');
-                    previewTimetable[code] = {
-                        lecture: parseTimingStr(course.slot?.lectureTiming),
-                        tutorial: null,
-                        lab: null,
-                    };
+                    const saved = savedTimetable?.[code];
+                    const defaultLecture = parseTimingStr(course.slot?.lectureTiming);
+                    const lecture =
+                        saved && Array.isArray(saved.lecture) && saved.lecture.length > 0
+                            ? saved.lecture
+                            : defaultLecture;
+                    const tutorial =
+                        saved && Array.isArray(saved.tutorial) && saved.tutorial.length > 0
+                            ? saved.tutorial
+                            : null;
+                    const lab =
+                        saved && Array.isArray(saved.lab) && saved.lab.length > 0
+                            ? saved.lab
+                            : null;
+                    previewTimetable[code] = { lecture, tutorial, lab };
                     previewCourses.push({
                         courseCode: course.courseCode,
                         courseName: course.courseName,
@@ -240,6 +240,7 @@ export default function Generator() {
                     error: null,
                     needsLogin: false,
                     student: payload?.student || { kerberos: previewKerberos, name: previewKerberos },
+                    hasSavedTimetable,
                     selectedCourses: previewCourses,
                     timetableData: previewTimetable,
                 });
@@ -247,23 +248,9 @@ export default function Generator() {
             .catch((e) => {
                 if (cancelled) return;
                 if (e && e.message === 'not_authenticated') {
-                    setPreviewState({
-                        loading: false,
-                        error: null,
-                        needsLogin: true,
-                        student: null,
-                        selectedCourses: [],
-                        timetableData: {},
-                    });
+                    setPreviewState({ ...emptyPreview, needsLogin: true });
                 } else {
-                    setPreviewState({
-                        loading: false,
-                        error: 'Could not load timetable for this student.',
-                        needsLogin: false,
-                        student: null,
-                        selectedCourses: [],
-                        timetableData: {},
-                    });
+                    setPreviewState({ ...emptyPreview, error: 'Could not load timetable for this student.' });
                 }
             });
 
@@ -527,16 +514,6 @@ export default function Generator() {
 
     const activeSelectedCourses = isPreview ? previewState.selectedCourses : selectedCourses;
     const activeTimetableData = isPreview ? previewState.timetableData : timetableData;
-    const setActiveTimetableData = (updater) => {
-        if (isPreview) {
-            setPreviewState((prev) => ({
-                ...prev,
-                timetableData: typeof updater === 'function' ? updater(prev.timetableData) : updater,
-            }));
-            return;
-        }
-        setTimetableData(updater);
-    };
 
     const exitPreview = () => {
         navigate('/plan');
@@ -1093,6 +1070,12 @@ export default function Generator() {
                         </h2>
                     </div>
 
+                    {isPreview && activeSelectedCourses.length > 0 && !previewState.hasSavedTimetable && (
+                        <p className="muted" style={{ fontSize: 'var(--fs-12)', margin: '0 0 12px' }}>
+                            Lectures only — no saved tutorials or labs.
+                        </p>
+                    )}
+
                     {activeSelectedCourses.length > 0 && (
                         <div className="gen__actions">
                             <button type="button" className="btn btn--primary" onClick={generateICS}>
@@ -1143,15 +1126,15 @@ export default function Generator() {
                                                     )}
                                                 </span>
                                             </div>
-                                            <div className="gen__course-actions">
-                                                <button
-                                                    className="btn btn--sm btn--ghost"
-                                                    onClick={() => toggleExpand(course.courseCode)}
-                                                    aria-expanded={isExpanded}
-                                                >
-                                                    {isExpanded ? 'Done' : 'Edit'}
-                                                </button>
-                                                {!isPreview && (
+                                            {!isPreview && (
+                                                <div className="gen__course-actions">
+                                                    <button
+                                                        className="btn btn--sm btn--ghost"
+                                                        onClick={() => toggleExpand(course.courseCode)}
+                                                        aria-expanded={isExpanded}
+                                                    >
+                                                        {isExpanded ? 'Done' : 'Edit'}
+                                                    </button>
                                                     <button
                                                         className="btn btn--sm btn--icon btn--danger-ghost"
                                                         onClick={() => removeCourse(course.courseCode)}
@@ -1162,17 +1145,17 @@ export default function Generator() {
                                                             <line x1="5" y1="12" x2="19" y2="12" />
                                                         </svg>
                                                     </button>
-                                                )}
-                                            </div>
+                                                </div>
+                                            )}
                                         </div>
 
-                                        {isExpanded && (
+                                        {!isPreview && isExpanded && (
                                             <div className="gen__course-edit">
                                                 <EditTiming
                                                     div_id={`edit-${course.courseCode}`}
                                                     data={course}
-                                                    timetableData={activeTimetableData}
-                                                    setTimetableData={setActiveTimetableData}
+                                                    timetableData={timetableData}
+                                                    setTimetableData={setTimetableData}
                                                 />
                                             </div>
                                         )}
