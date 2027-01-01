@@ -29,15 +29,18 @@ export default function StudentExplorer() {
             return undefined;
         }
 
+        let active = true;
         setLoading(true);
         setError(null);
         const timer = setTimeout(() => {
             searchStudents(q)
                 .then((rows) => {
+                    if (!active) return;
                     setResults(rows);
                     setLoading(false);
                 })
                 .catch((e) => {
+                    if (!active) return;
                     setError(
                         e && e.message === 'not_authenticated'
                             ? 'Your session expired. Sign in again.'
@@ -45,9 +48,12 @@ export default function StudentExplorer() {
                     );
                     setLoading(false);
                 });
-        }, 350);
+        }, 150);
 
-        return () => clearTimeout(timer);
+        return () => {
+            active = false;
+            clearTimeout(timer);
+        };
     }, [query, user]);
 
     const trimmed = query.trim();

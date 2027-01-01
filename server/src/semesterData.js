@@ -581,7 +581,7 @@ function kerberosMeta(kerberos) {
 }
 
 async function searchStudents(searchQuery, limit = 30) {
-    const q = (searchQuery || '').trim();
+    const q = (searchQuery || '').trim().toLowerCase();
     if (q.length < 2) return [];
     const pattern = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
     const { rows } = await query(
@@ -592,33 +592,37 @@ async function searchStudents(searchQuery, limit = 30) {
             FROM course_rosters r
             WHERE lower(r.student_kerberos) ~ '${STUDENT_KERBEROS_SQL}'
               AND (
-                lower(r.student_kerberos) ILIKE $1 ESCAPE '\\'
-                OR trim(r.student_name) ILIKE $1 ESCAPE '\\'
+                lower(r.student_kerberos) LIKE $1 ESCAPE '\\'
+                OR lower(r.student_name) LIKE $1 ESCAPE '\\'
               )
          ),
          grouped AS (
             SELECT
                 kerberos,
                 (array_agg(name ORDER BY
-                    CASE WHEN name ILIKE $1 ESCAPE '\\' THEN 0 ELSE 1 END,
+                    CASE WHEN lower(name) LIKE $1 ESCAPE '\\' THEN 0 ELSE 1 END,
                     length(name) ASC
                 ))[1] AS name
             FROM matches
             GROUP BY kerberos
+         ),
+         top_matches AS (
+            SELECT kerberos, name
+            FROM grouped
+            ORDER BY name
+            LIMIT $2
          )
          SELECT
-            g.kerberos,
-            g.name,
+            t.kerberos,
+            t.name,
             COALESCE(e.enrollment_count, 0)::int AS enrollment_count
-         FROM grouped g
-         LEFT JOIN (
-            SELECT lower(kerberos) AS kerberos, COUNT(DISTINCT semester_code)::int AS enrollment_count
-            FROM student_enrollments
-            WHERE lower(kerberos) ~ '^(?:[a-z]{2}[0-9]{7}|[a-z]{3}[0-9]{6})$'
-            GROUP BY lower(kerberos)
-         ) e ON e.kerberos = g.kerberos
-         ORDER BY g.name
-         LIMIT $2`,
+         FROM top_matches t
+         LEFT JOIN LATERAL (
+            SELECT COUNT(DISTINCT se.semester_code)::int AS enrollment_count
+            FROM student_enrollments se
+            WHERE lower(se.kerberos) = t.kerberos
+         ) e ON true
+         ORDER BY t.name`,
         [pattern, limit],
     );
     return rows
