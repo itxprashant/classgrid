@@ -85,6 +85,11 @@ export default function StudentDetail() {
             .map(([semesterCode, rows]) => [semesterCode, rows]);
     }, [sortedOfferings]);
 
+    const activeOfferingsCount = useMemo(
+        () => sortedOfferings.filter((o) => o.isActive).length,
+        [sortedOfferings],
+    );
+
     if (loading) {
         return (
             <div className="sd page">
@@ -152,12 +157,22 @@ export default function StudentDetail() {
                     <dt className="mono muted">Hostel</dt>
                     <dd>{formatHostel(student.hostel)}</dd>
                 </dl>
-                <p className="sd__count muted">
-                    {offerings.length} registered course{offerings.length === 1 ? '' : 's'}
-                    {semesterCount > 0
-                        ? ` across ${semesterCount} semester${semesterCount === 1 ? '' : 's'}`
-                        : ''}
-                </p>
+                <div className="sd__meta-row">
+                    <p className="sd__count muted">
+                        {offerings.length} registered course{offerings.length === 1 ? '' : 's'}
+                        {semesterCount > 0
+                            ? ` across ${semesterCount} semester${semesterCount === 1 ? '' : 's'}`
+                            : ''}
+                    </p>
+                    {activeOfferingsCount > 0 && (
+                        <Link
+                            to={`/plan?student=${encodeURIComponent(student.kerberos)}`}
+                            className="btn btn--sm btn--primary"
+                        >
+                            View in planner
+                        </Link>
+                    )}
+                </div>
             </header>
 
             {offerings.length === 0 ? (

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import html2canvas from 'html2canvas-pro';
 import './Generator.css';
 import TimetableGrid from '../components/Timetable/TimetableGrid';
@@ -11,6 +11,8 @@ import { useSemesterData } from '../data/SemesterDataContext';
 import SemesterDataGate from '../data/SemesterDataGate';
 import { fetchPlan, savePlan } from '../utils/plannerApi';
 import { enrichCoursesWithCatalogHalls } from '../utils/plannerLocal';
+import { fetchStudentOfferings, offeringToCourse } from '../utils/historyApi';
+import { isStudentKerberos } from '../utils/kerberosMeta';
 import { getAcademicDay, parseDateKey } from '../utils/semesterSchedule';
 import { useDialogA11y } from '../utils/useDialogA11y';
 import { useDebouncedValue } from '../utils/useDebouncedValue';
@@ -114,6 +116,21 @@ export default function Generator() {
     const location = useLocation();
     const navigate = useNavigate();
 
+    const previewKerberos = useMemo(() => {
+        const raw = new URLSearchParams(location.search).get('student');
+        return raw ? raw.trim().toLowerCase() : '';
+    }, [location.search]);
+    const isPreview = Boolean(previewKerberos);
+
+    const [previewState, setPreviewState] = useState({
+        loading: false,
+        error: null,
+        needsLogin: false,
+        student: null,
+        selectedCourses: [],
+        timetableData: {},
+    });
+
     const semesterLabel = schedule?.SEMESTER?.label || 'Current semester';
     const semesterStart = schedule?.SEMESTER?.classesStart
         ? parseDateKey(schedule.SEMESTER.classesStart)
@@ -125,6 +142,135 @@ export default function Generator() {
     useEffect(() => {
         setAllCourses(catalogCourses);
     }, [catalogCourses]);
+
+    useEffect(() => {
+        setExpandedCourse(null);
+        setShowAddCourse(false);
+        setShowAutoFetchConfirm(false);
+    }, [previewKerberos]);
+
+    // Load student timetable preview when ?student=<kerberos> is present.
+    // Kept separate from selectedCourses/timetableData so it never mutates
+    // localStorage or the signed-in user's saved DB plan.
+    useEffect(() => {
+        if (!previewKerberos) {
+            setPreviewState({
+                loading: false,
+                error: null,
+                needsLogin: false,
+                student: null,
+                selectedCourses: [],
+                timetableData: {},
+            });
+            return undefined;
+        }
+        if (authLoading) return undefined;
+        if (!isStudentKerberos(previewKerberos)) {
+            setPreviewState({
+                loading: false,
+                error: 'Invalid student kerberos id.',
+                needsLogin: false,
+                student: null,
+                selectedCourses: [],
+                timetableData: {},
+            });
+            return undefined;
+        }
+        if (!user) {
+            setPreviewState({
+                loading: false,
+                error: null,
+                needsLogin: true,
+                student: null,
+                selectedCourses: [],
+                timetableData: {},
+            });
+            return undefined;
+        }
+
+        let cancelled = false;
+        setPreviewState({
+            loading: true,
+            error: null,
+            needsLogin: false,
+            student: null,
+            selectedCourses: [],
+            timetableData: {},
+        });
+
+        fetchStudentOfferings(previewKerberos)
+            .then((payload) => {
+                if (cancelled) return;
+                const activeOfferings = (payload?.offerings || []).filter((o) => o.isActive);
+                const previewCourses = [];
+                const previewTimetable = {};
+                const seen = new Set();
+
+                activeOfferings.forEach((o) => {
+                    const code = o.courseCode;
+                    if (!code || seen.has(code)) return;
+                    seen.add(code);
+                    const course =
+                        catalogCourses.find((c) => c.courseCode === code) || offeringToCourse(o);
+                    if (!course) return;
+                    const creditParts = (course.creditStructure || '0-0-0').split('-');
+                    previewTimetable[code] = {
+                        lecture: parseTimingStr(course.slot?.lectureTiming),
+                        tutorial: null,
+                        lab: null,
+                    };
+                    previewCourses.push({
+                        courseCode: course.courseCode,
+                        courseName: course.courseName,
+                        instructor: course.instructor,
+                        lecture: !!course.slot?.lectureTiming,
+                        tutorial: creditParts[1] !== undefined && creditParts[1] !== '0.0',
+                        lab: creditParts[2] !== undefined && creditParts[2] !== '0.0',
+                        lectureTiming: parseTimingStr(course.slot?.lectureTiming),
+                        tutorialTiming: parseTimingStr(course.slot?.tutorialTiming),
+                        labTiming: parseTimingStr(course.slot?.labTiming),
+                        creditStructure: course.creditStructure,
+                        totalCredits: course.totalCredits,
+                        lectureHall: course.lectureHall,
+                    });
+                });
+
+                setPreviewState({
+                    loading: false,
+                    error: null,
+                    needsLogin: false,
+                    student: payload?.student || { kerberos: previewKerberos, name: previewKerberos },
+                    selectedCourses: previewCourses,
+                    timetableData: previewTimetable,
+                });
+            })
+            .catch((e) => {
+                if (cancelled) return;
+                if (e && e.message === 'not_authenticated') {
+                    setPreviewState({
+                        loading: false,
+                        error: null,
+                        needsLogin: true,
+                        student: null,
+                        selectedCourses: [],
+                        timetableData: {},
+                    });
+                } else {
+                    setPreviewState({
+                        loading: false,
+                        error: 'Could not load timetable for this student.',
+                        needsLogin: false,
+                        student: null,
+                        selectedCourses: [],
+                        timetableData: {},
+                    });
+                }
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [previewKerberos, authLoading, user, catalogCourses]);
 
     // Refresh venues from live catalog when allotment sync updates halls
     // (plans otherwise keep the lectureHall snapshot from add-time).
@@ -143,7 +289,7 @@ export default function Generator() {
 
     // Load saved plan from DB when signed in; debounced save on changes.
     useEffect(() => {
-        if (authLoading) return undefined;
+        if (authLoading || isPreview) return undefined;
 
         const params = new URLSearchParams(location.search);
         const isLoginSuccess = params.get('login') === 'success';
@@ -226,7 +372,7 @@ export default function Generator() {
     }, [authLoading, user, location.search]);
 
     useEffect(() => {
-        if (!user || !planReady) return undefined;
+        if (!user || !planReady || isPreview) return undefined;
 
         if (skipNextSaveRef.current) {
             skipNextSaveRef.current = false;
@@ -241,7 +387,7 @@ export default function Generator() {
         }, 800);
 
         return () => clearTimeout(planSaveTimerRef.current);
-    }, [selectedCourses, timetableData, user, planReady]);
+    }, [selectedCourses, timetableData, user, planReady, isPreview]);
 
     const buildPlanFromCodes = (courseCodes) => {
         const newCourses = [];
@@ -379,6 +525,23 @@ export default function Generator() {
         setShowAutoFetchConfirm(true);
     };
 
+    const activeSelectedCourses = isPreview ? previewState.selectedCourses : selectedCourses;
+    const activeTimetableData = isPreview ? previewState.timetableData : timetableData;
+    const setActiveTimetableData = (updater) => {
+        if (isPreview) {
+            setPreviewState((prev) => ({
+                ...prev,
+                timetableData: typeof updater === 'function' ? updater(prev.timetableData) : updater,
+            }));
+            return;
+        }
+        setTimetableData(updater);
+    };
+
+    const exitPreview = () => {
+        navigate('/plan');
+    };
+
     const generateICS = () => {
         if (!semesterStart || !semesterEnd) return;
         const CRLF = '\r\n';
@@ -432,8 +595,8 @@ export default function Generator() {
             cursor.setDate(cursor.getDate() + 1);
         }
 
-        selectedCourses.forEach((course) => {
-            const data = timetableData[course.courseCode];
+        activeSelectedCourses.forEach((course) => {
+            const data = activeTimetableData[course.courseCode];
             if (!data) return;
             const events = [];
             if (data.lecture) events.push(...data.lecture.map((e) => ({ ...e, type: 'Lecture' })));
@@ -488,7 +651,7 @@ export default function Generator() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'iitd-timetable.ics';
+        a.download = isPreview ? `${previewKerberos}-timetable.ics` : 'iitd-timetable.ics';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -525,7 +688,7 @@ export default function Generator() {
             });
             const link = document.createElement('a');
             link.href = canvas.toDataURL('image/png');
-            link.download = 'iitd-timetable.png';
+            link.download = isPreview ? `${previewKerberos}-timetable.png` : 'iitd-timetable.png';
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
@@ -554,9 +717,9 @@ export default function Generator() {
     const stats = useMemo(() => {
         let credits = 0;
         const sessions = [];
-        selectedCourses.forEach((course) => {
+        activeSelectedCourses.forEach((course) => {
             credits += parseFloat(course.totalCredits || 0) || 0;
-            const cd = timetableData[course.courseCode];
+            const cd = activeTimetableData[course.courseCode];
             if (!cd) return;
             ['lecture', 'tutorial', 'lab'].forEach((k) => {
                 if (cd[k]) {
@@ -580,12 +743,12 @@ export default function Generator() {
             }
         }
         return { credits, conflicts };
-    }, [selectedCourses, timetableData]);
+    }, [activeSelectedCourses, activeTimetableData]);
 
     // Display helper — state sync above keeps selectedCourses halls current too.
     const coursesWithHalls = useMemo(
-        () => enrichCoursesWithCatalogHalls(selectedCourses, catalogCourses).courses,
-        [selectedCourses, catalogCourses],
+        () => enrichCoursesWithCatalogHalls(activeSelectedCourses, catalogCourses).courses,
+        [activeSelectedCourses, catalogCourses],
     );
 
     const openAddCourse = () => {
@@ -628,20 +791,45 @@ export default function Generator() {
         <section className="gen">
             <header className="gen__head">
                 <div className="gen__head-text">
-                    <div className="gen__eyebrow">IIT Delhi · {semesterLabel}</div>
-                    <h1 className="gen__title">
-                        Build your <em>week</em>, the way it actually fits.
-                    </h1>
-                    <p className="gen__sub">
-                        Search courses, configure your tutorials and labs, catch conflicts, and export
-                        the result to your calendar or as an image.
-                    </p>
+                    <div className="gen__eyebrow">
+                        {isPreview
+                            ? `Student preview · ${semesterLabel}`
+                            : `IIT Delhi · ${semesterLabel}`}
+                    </div>
+                    {isPreview ? (
+                        <>
+                            <h1 className="gen__title">
+                                {previewState.student?.name
+                                    ? (
+                                        <>
+                                            {previewState.student.name}’s <em>week</em>
+                                        </>
+                                    )
+                                    : (
+                                        <>
+                                            Student <em>week</em>
+                                        </>
+                                    )}
+                            </h1>
+                            <p className="gen__sub mono">{previewKerberos}</p>
+                        </>
+                    ) : (
+                        <>
+                            <h1 className="gen__title">
+                                Build your <em>week</em>, the way it actually fits.
+                            </h1>
+                            <p className="gen__sub">
+                                Search courses, configure your tutorials and labs, catch conflicts, and export
+                                the result to your calendar or as an image.
+                            </p>
+                        </>
+                    )}
                 </div>
 
                 <div className="gen__stats" aria-label="Schedule summary">
                     <div className="gen__stat">
                         <span className="gen__stat-label">Courses</span>
-                        <span className="gen__stat-value tnum">{selectedCourses.length}</span>
+                        <span className="gen__stat-value tnum">{activeSelectedCourses.length}</span>
                     </div>
                     <div className="gen__stat">
                         <span className="gen__stat-label">Credits</span>
@@ -656,32 +844,52 @@ export default function Generator() {
                 </div>
             </header>
 
-            <AndroidAppPromo />
+            {!isPreview && <AndroidAppPromo />}
 
             <div className="gen__toolbar">
-                <button
-                    type="button"
-                    className="btn btn--primary gen__add-course-btn"
-                    onClick={openAddCourse}
-                >
-                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                        <line x1="12" y1="5" x2="12" y2="19" />
-                        <line x1="5" y1="12" x2="19" y2="12" />
-                    </svg>
-                    Add course
-                </button>
+                {isPreview ? (
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn--primary gen__add-course-btn"
+                            onClick={exitPreview}
+                        >
+                            Back to my plan
+                        </button>
+                        <Link
+                            to={`/student/${encodeURIComponent(previewKerberos)}`}
+                            className="btn gen__autofetch-toggle"
+                        >
+                            Back to profile
+                        </Link>
+                    </>
+                ) : (
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn--primary gen__add-course-btn"
+                            onClick={openAddCourse}
+                        >
+                            <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <line x1="12" y1="5" x2="12" y2="19" />
+                                <line x1="5" y1="12" x2="19" y2="12" />
+                            </svg>
+                            Add course
+                        </button>
 
-                <button
-                    type="button"
-                    className="btn gen__autofetch-toggle"
-                    onClick={handleAutoFetch}
-                    disabled={authLoading || autoFetchLoading}
-                >
-                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                    </svg>
-                    {autoFetchLoading ? 'Fetching…' : 'Auto-fetch'}
-                </button>
+                        <button
+                            type="button"
+                            className="btn gen__autofetch-toggle"
+                            onClick={handleAutoFetch}
+                            disabled={authLoading || autoFetchLoading}
+                        >
+                            <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                            </svg>
+                            {autoFetchLoading ? 'Fetching…' : 'Auto-fetch'}
+                        </button>
+                    </>
+                )}
 
                 <AcademicCalendarButton />
             </div>
@@ -826,7 +1034,7 @@ export default function Generator() {
                 </div>
             )}
 
-            {oauthBanner && (
+            {!isPreview && oauthBanner && (
                 <div
                     className={
                         'gen__oauth-banner' +
@@ -848,11 +1056,31 @@ export default function Generator() {
                 </div>
             )}
 
+            {isPreview && previewState.loading ? (
+                <div className="empty panel"><strong>Loading timetable…</strong></div>
+            ) : isPreview && previewState.needsLogin ? (
+                <div className="empty panel">
+                    <strong>Sign in to view student timetables</strong>
+                    <p className="muted">
+                        Student enrollments are only available to signed-in IITD users.
+                    </p>
+                    <button
+                        type="button"
+                        className="btn btn--sm btn--primary"
+                        onClick={login}
+                        disabled={authLoading}
+                    >
+                        Login with IITD
+                    </button>
+                </div>
+            ) : isPreview && previewState.error ? (
+                <div className="empty panel"><strong>{previewState.error}</strong></div>
+            ) : (
             <div className="gen__main">
                 <div className="gen__col-board" ref={timetableRef}>
                     <TimetableGrid
                         timetable={coursesWithHalls}
-                        timetableData={timetableData}
+                        timetableData={activeTimetableData}
                         showFooter
                     />
                 </div>
@@ -860,12 +1088,12 @@ export default function Generator() {
                 <aside className="gen__col-side">
                     <div className="gen__side-head">
                         <h2 className="gen__side-title">
-                            Selected
-                            <span className="gen__side-count tnum">{selectedCourses.length.toString().padStart(2, '0')}</span>
+                            {isPreview ? 'Enrolled' : 'Selected'}
+                            <span className="gen__side-count tnum">{activeSelectedCourses.length.toString().padStart(2, '0')}</span>
                         </h2>
                     </div>
 
-                    {selectedCourses.length > 0 && (
+                    {activeSelectedCourses.length > 0 && (
                         <div className="gen__actions">
                             <button type="button" className="btn btn--primary" onClick={generateICS}>
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -887,11 +1115,13 @@ export default function Generator() {
                         </div>
                     )}
 
-                    {selectedCourses.length === 0 ? (
+                    {activeSelectedCourses.length === 0 ? (
                         <div className="gen__empty">
                             <div className="gen__empty-title">No courses yet</div>
                             <div className="gen__empty-sub">
-                                Use Add course or auto-fetch to start building your week.
+                                {isPreview
+                                    ? 'No active-semester courses found for this student.'
+                                    : 'Use Add course or auto-fetch to start building your week.'}
                             </div>
                         </div>
                     ) : (
@@ -921,16 +1151,18 @@ export default function Generator() {
                                                 >
                                                     {isExpanded ? 'Done' : 'Edit'}
                                                 </button>
-                                                <button
-                                                    className="btn btn--sm btn--icon btn--danger-ghost"
-                                                    onClick={() => removeCourse(course.courseCode)}
-                                                    title="Remove"
-                                                    aria-label={`Remove ${course.courseCode}`}
-                                                >
-                                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                                        <line x1="5" y1="12" x2="19" y2="12" />
-                                                    </svg>
-                                                </button>
+                                                {!isPreview && (
+                                                    <button
+                                                        className="btn btn--sm btn--icon btn--danger-ghost"
+                                                        onClick={() => removeCourse(course.courseCode)}
+                                                        title="Remove"
+                                                        aria-label={`Remove ${course.courseCode}`}
+                                                    >
+                                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                                            <line x1="5" y1="12" x2="19" y2="12" />
+                                                        </svg>
+                                                    </button>
+                                                )}
                                             </div>
                                         </div>
 
@@ -939,8 +1171,8 @@ export default function Generator() {
                                                 <EditTiming
                                                     div_id={`edit-${course.courseCode}`}
                                                     data={course}
-                                                    timetableData={timetableData}
-                                                    setTimetableData={setTimetableData}
+                                                    timetableData={activeTimetableData}
+                                                    setTimetableData={setActiveTimetableData}
                                                 />
                                             </div>
                                         )}
@@ -951,6 +1183,7 @@ export default function Generator() {
                     )}
                 </aside>
             </div>
+            )}
         </section>
         </SemesterDataGate>
     );
