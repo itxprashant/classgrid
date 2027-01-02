@@ -97,6 +97,8 @@ export default function CourseRoster() {
         );
     }
 
+    const hasSections = students.some((s) => s.section);
+
     return (
         <SemesterDataGate>
             <div className="cr">
@@ -174,6 +176,7 @@ export default function CourseRoster() {
                                         <th className="cr__students-num">#</th>
                                         <th>Name</th>
                                         <th>Kerberos</th>
+                                        {hasSections && <th>Section</th>}
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -186,6 +189,9 @@ export default function CourseRoster() {
                                                     {student.id}
                                                 </Link>
                                             </td>
+                                            {hasSections && (
+                                                <td className="mono muted">{student.section || '—'}</td>
+                                            )}
                                         </tr>
                                     ))}
                                 </tbody>

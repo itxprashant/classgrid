@@ -157,6 +157,7 @@ export default function CourseOffering() {
 
     const strengthLabel = (offering.currentStrength || '').trim();
     const rosterCount = students.length;
+    const hasSections = students.some((s) => s.section);
 
     return (
         <SemesterDataGate>
@@ -305,6 +306,7 @@ export default function CourseOffering() {
                                             <th className="cr__students-num">#</th>
                                             <th>Name</th>
                                             <th>Kerberos</th>
+                                            {hasSections && <th>Section</th>}
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -317,6 +319,9 @@ export default function CourseOffering() {
                                                         {student.id}
                                                     </Link>
                                                 </td>
+                                                {hasSections && (
+                                                    <td className="mono muted">{student.section || '—'}</td>
+                                                )}
                                             </tr>
                                         ))}
                                     </tbody>

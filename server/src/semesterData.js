@@ -38,6 +38,33 @@ const STUDENT_KERBEROS_RE = /^(?:[a-z]{2}[0-9]{7}|[a-z]{3}[0-9]{6})$/;
 /** Same rule for Postgres `~` filters (lowercase kerberos). */
 const STUDENT_KERBEROS_SQL = '^(?:[a-z]{2}[0-9]{7}|[a-z]{3}[0-9]{6})$';
 
+/**
+ * Section-suffixed roster/enrollment code (e.g. HUL271A, MTL1002B, MSL7204A).
+ * Folds into its base code only when the suffixed code is absent from
+ * catalog_courses and the base code is present — preserving real distinct
+ * catalog courses like CLL799D and VEV731A/VEV731C.
+ */
+const SECTION_COURSE_SQL = '^[A-Z]{2,4}[0-9]{3,4}[A-Z]$';
+const BASE_COURSE_RE = /^[A-Z]{2,4}[0-9]{3,4}$/;
+
+function foldedCourseCodeSql(alias) {
+    return `CASE
+        WHEN ${alias}.course_code ~ '${SECTION_COURSE_SQL}'
+         AND NOT EXISTS (
+             SELECT 1 FROM catalog_courses self_c
+             WHERE self_c.semester_code = ${alias}.semester_code
+               AND self_c.course_code = ${alias}.course_code
+         )
+         AND EXISTS (
+             SELECT 1 FROM catalog_courses base_c
+             WHERE base_c.semester_code = ${alias}.semester_code
+               AND base_c.course_code = regexp_replace(${alias}.course_code, '[A-Z]$', '')
+         )
+        THEN regexp_replace(${alias}.course_code, '[A-Z]$', '')
+        ELSE ${alias}.course_code
+    END`;
+}
+
 function isStudentKerberos(kerberos) {
     return STUDENT_KERBEROS_RE.test(normalizeKerberos(kerberos));
 }
@@ -300,8 +327,9 @@ async function getEnrolledCourses(kerberos, semesterCode) {
     const code = await resolveSemesterCode(semesterCode);
     if (!code) return [];
     const { rows } = await query(
-        `SELECT course_code FROM student_enrollments
-         WHERE semester_code = $1 AND kerberos = $2
+        `SELECT DISTINCT ${foldedCourseCodeSql('e')} AS course_code
+         FROM student_enrollments e
+         WHERE e.semester_code = $1 AND e.kerberos = $2
          ORDER BY course_code`,
         [code, kid],
     );
@@ -313,6 +341,49 @@ async function getCourseRoster(courseCode, semesterCode) {
     if (!cc) return [];
     const code = await resolveSemesterCode(semesterCode);
     if (!code) return [];
+
+    // Fold section-split roster rows (e.g. HUL271A + HUL271B -> HUL271) only
+    // when the base course exists in catalog_courses and the suffixed code does not.
+    if (BASE_COURSE_RE.test(cc)) {
+        const { rows } = await query(
+            `SELECT DISTINCT ON (lower(r.student_kerberos))
+                    r.student_kerberos,
+                    r.student_name,
+                    CASE
+                        WHEN r.course_code = $2 THEN NULL
+                        ELSE right(r.course_code, 1)
+                    END AS section
+             FROM course_rosters r
+             WHERE r.semester_code = $1
+               AND lower(r.student_kerberos) ~ '${STUDENT_KERBEROS_SQL}'
+               AND (
+                   r.course_code = $2
+                   OR (
+                       r.course_code >= $2
+                       AND r.course_code <= $2 || 'Z'
+                       AND r.course_code ~ ('^' || $2 || '[A-Z]$')
+                       AND EXISTS (
+                           SELECT 1 FROM catalog_courses base_c
+                           WHERE base_c.semester_code = $1 AND base_c.course_code = $2
+                       )
+                       AND NOT EXISTS (
+                           SELECT 1 FROM catalog_courses self_c
+                           WHERE self_c.semester_code = $1 AND self_c.course_code = r.course_code
+                       )
+                   )
+               )
+             ORDER BY lower(r.student_kerberos), r.course_code`,
+            [code, cc],
+        );
+        return rows
+            .map((r) => ({
+                id: r.student_kerberos,
+                name: r.student_name || '',
+                ...(r.section ? { section: r.section } : {}),
+            }))
+            .filter((r) => r.id);
+    }
+
     const { rows } = await query(
         `SELECT student_kerberos, student_name FROM course_rosters
          WHERE semester_code = $1 AND course_code = $2
@@ -639,10 +710,12 @@ async function getStudentOfferings(kerberos) {
     if (!normalized || !isStudentKerberos(normalized)) return null;
 
     const { rows: offeringRows } = await query(
-        `SELECT s.code AS semester_code, s.label, s.is_active, c.course_code, c.course_data
+        `SELECT DISTINCT ON (s.code, c.course_code)
+                s.code AS semester_code, s.label, s.is_active, c.course_code, c.course_data
          FROM student_enrollments e
          JOIN catalog_courses c
-            ON c.semester_code = e.semester_code AND c.course_code = e.course_code
+            ON c.semester_code = e.semester_code
+           AND c.course_code = ${foldedCourseCodeSql('e')}
          JOIN semesters s ON s.code = e.semester_code
          WHERE lower(e.kerberos) = $1
          ORDER BY s.code DESC, c.course_code`,
